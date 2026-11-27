@@ -19,13 +19,16 @@ set(SESSION_SOURCES
 
 qt_add_executable(VetroLookQtShell
     src/main.cpp
+    src/smoke.cpp
+    src/smoke.h
     src/demo/demobackend.cpp
     src/demo/demobackend.h
 )
 target_include_directories(VetroLookQtShell PRIVATE src src/session src/demo)
-# A console program, so that diagnostics reach the terminal.
+# A console program: the smoke test reports on stdout.
 set_target_properties(VetroLookQtShell PROPERTIES WIN32_EXECUTABLE FALSE)
-target_link_libraries(VetroLookQtShell PRIVATE Qt6::Quick Qt6::QuickControls2)
+target_link_libraries(VetroLookQtShell PRIVATE
+    Qt6::Quick Qt6::QuickControls2 Qt6::Test)
 
 set(QML_FILES
     FrostBackdrop GlassPanel Icon IconButton LabelButton LibraryView Main
@@ -60,13 +63,16 @@ if(BUILD_TESTING)
     add_test(NAME session-contract COMMAND tst_session)
     set_tests_properties(session-contract PROPERTIES TIMEOUT 60)
 
+    add_test(NAME shell-smoke COMMAND VetroLookQtShell --smoke)
+    set_tests_properties(shell-smoke PROPERTIES TIMEOUT 180)
+
     # Without a console Qt on Windows logs to the debugger; keep it in ctest.
-    set_tests_properties(session-contract PROPERTIES
+    set_tests_properties(session-contract shell-smoke PROPERTIES
         ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
 
     if(WIN32)
         # Let ctest find the Qt DLLs of the SDK this tree was configured with.
-        set_tests_properties(session-contract PROPERTIES
+        set_tests_properties(session-contract shell-smoke PROPERTIES
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
     endif()
 endif()

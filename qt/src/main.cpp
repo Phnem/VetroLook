@@ -6,6 +6,7 @@
 
 #include "demobackend.h"
 #include "gallerymodel.h"
+#include "smoke.h"
 #include "viewersession.h"
 
 int main(int argc, char *argv[])
@@ -16,11 +17,15 @@ int main(int argc, char *argv[])
 
     QCommandLineParser parser;
     parser.addHelpOption();
+    const QCommandLineOption smoke(QStringLiteral("smoke"), QStringLiteral("Run the smoke test and exit."));
+    const QCommandLineOption shots(QStringLiteral("screenshots"),
+                                   QStringLiteral("With --smoke, save screenshots here."),
+                                   QStringLiteral("directory"));
     const QCommandLineOption light(QStringLiteral("light"), QStringLiteral("Start with the light theme."));
     const QCommandLineOption assets(QStringLiteral("assets"), QStringLiteral("Number of synthetic photos."),
                                     QStringLiteral("count"),
                                     QString::number(vetro::DemoBackend::defaultCount));
-    parser.addOptions({light, assets});
+    parser.addOptions({smoke, shots, light, assets});
     parser.process(app);
 
     vetro::DemoBackend backend(parser.value(assets).toInt());
@@ -33,6 +38,9 @@ int main(int argc, char *argv[])
     engine.setInitialProperties({{QStringLiteral("session"), QVariant::fromValue(&session)},
                                  {QStringLiteral("gallery"), QVariant::fromValue(&gallery)},
                                  {QStringLiteral("startLight"), parser.isSet(light)}});
+
+    if (parser.isSet(smoke))
+        return vetro::runSmoke(engine, backend, gallery, session, parser.value(shots));
 
     engine.loadFromModule("VetroLook.Shell", "Main");
     if (engine.rootObjects().isEmpty())

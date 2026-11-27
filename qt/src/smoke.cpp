@@ -1,0 +1,579 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "smoke.h"
+
+#include <QDir>
+#include <QGuiApplication>
+#include <QImage>
+#include <QKeyEvent>
+#include <QQmlApplicationEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QSGRendererInterface>
+#include <QTest>
+#include <QTextStream>
+#include <cmath>
+
+#include "demobackend.h"
+#include "gallerymodel.h"
+#include "viewersession.h"
+
+namespace vetro {
+namespace {
+
+QStringList qmlWarnings;
+QtMessageHandler previousHandler = nullptr;
+
+void collectWarnings(QtMsgType type, const QMessageLogContext &context, const QString &message)
+{
+    const bool fromQml = message.contains(QLatin1String("qrc:"))
+                         || message.contains(QLatin1String(".qml"))
+                         || message.contains(QLatin1String("ShaderEffect"));
+    if (type != QtDebugMsg && type != QtInfoMsg && fromQml)
+        qmlWarnings.append(message);
+    previousHandler(type, context, message);
+}
+
+// Recent input and selection changes, printed under a failed check. A key that
+// the test did not send means somebody typed into the window during the run.
+class Trail : public QObject {
+public:
+    void add(const QString &entry)
+    {
+        entries_.append(entry);
+        if (entries_.size() > 24)
+            entries_.removeFirst();
+    }
+    QString text() const { return entries_.join(QLatin1String(", ")); }
+
+    bool eventFilter(QObject *, QEvent *event) override
+    {
+        if (event->type() == QEvent::KeyPress)
+            add(QStringLiteral("got key 0x%1").arg(static_cast<QKeyEvent *>(event)->key(), 0, 16));
+        else if (event->type() == QEvent::MouseButtonPress)
+            add(QStringLiteral("got click"));
+        else if (event->type() == QEvent::FocusOut)
+            add(QStringLiteral("window lost focus"));
+        return false;
+    }
+
+private:
+    QStringList entries_;
+};
+
+class Smoke {
+public:
+    Smoke(QQmlApplicationEngine &engine, DemoBackend &backend, GalleryModel &gallery,
+          ViewerSession &session, const QString &shots)
+        : engine_(engine), backend_(backend), gallery_(gallery), session_(session), shots_(shots)
+    {
+        QObject::connect(&session_, &ViewerSession::selectionChanged, &trail_,
+                         [this] { trail_.add("open " + session_.currentId()); });
+    }
+
+    int run()
+    {
+        previousHandler = qInstallMessageHandler(collectWarnings);
+        if (load()) {
+            virtualisation();
+            galleryKeyboard();
+            viewerKeyboard();
+            staleResults();
+            errorState();
+            search();
+            themes();
+            resizing();
+            blur();
+        }
+        check(qmlWarnings.isEmpty(), "no QML warnings: " + qmlWarnings.join(QLatin1String(" | ")));
+        qInstallMessageHandler(previousHandler);
+        if (interruptions_ > 0) {
+            out_ << "NOTE  another window took the focus " << interruptions_
+                 << " time(s); run on an idle or virtual display if checks failed" << Qt::endl;
+        }
+        out_ << "smoke: " << passed_ << " passed, " << failed_ << " failed, " << skipped_
+             << " skipped" << Qt::endl;
+        return failed_ == 0 ? 0 : 1;
+    }
+
+private:
+    void check(bool condition, const QString &what)
+    {
+        condition ? ++passed_ : ++failed_;
+        out_ << (condition ? "PASS  " : "FAIL  ") << what << Qt::endl;
+    }
+    void skip(const QString &what)
+    {
+        ++skipped_;
+        out_ << "SKIP  " << what << Qt::endl;
+    }
+
+    template <typename Predicate>
+    bool waitFor(Predicate predicate, int timeout = 5000)
+    {
+        return QTest::qWaitFor(predicate, timeout);
+    }
+
+    // Another program can take the focus for a moment on a desktop in use, and
+    // input sent meanwhile would be lost. Wait for the window to be active.
+    void ensureActive()
+    {
+        if (window_->isActive())
+            return;
+        ++interruptions_;
+        window_->requestActivate();
+        // If it never comes back, the check that follows reports it.
+        static_cast<void>(QTest::qWaitForWindowActive(window_, 5000));
+        QTest::qWait(50);
+    }
+    void press(Qt::Key code, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+    {
+        ensureActive();
+        QTest::keyClick(window_, code, modifiers);
+    }
+    void key(Qt::Key code, Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+    {
+        press(code, modifiers);
+        QTest::qWait(20);
+    }
+    void type(const char *text)
+    {
+        ensureActive();
+        for (const char *c = text; *c; ++c)
+            QTest::keyClick(window_, *c);
+    }
+
+    QQuickItem *item(const char *name, QQuickItem *within = nullptr) const
+    {
+        QObject *root = within ? static_cast<QObject *>(within) : window_;
+        return root->findChild<QQuickItem *>(QLatin1String(name));
+    }
+    int gridIndex() const { return grid_->property("currentIndex").toInt(); }
+    int columns() const { return grid_->property("columns").toInt(); }
+    static QRectF sceneRect(QQuickItem *item)
+    {
+        return item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
+    }
+
+    QImage grab(const QString &name = {})
+    {
+        QTest::qWait(450);  // Thumbnails and fades settle.
+        const QImage image = window_->grabWindow();
+        if (!shots_.isEmpty() && !name.isEmpty()) {
+            QDir().mkpath(shots_);
+            if (!image.save(shots_ + QLatin1Char('/') + name + QLatin1String(".png")))
+                check(false, "save screenshot " + name);
+        }
+        return image;
+    }
+
+    bool load()
+    {
+        engine_.loadFromModule("VetroLook.Shell", "Main");
+        if (!engine_.rootObjects().isEmpty())
+            window_ = qobject_cast<QQuickWindow *>(engine_.rootObjects().first());
+        check(window_ != nullptr, "the QML module loads a window");
+        if (!window_)
+            return false;
+        window_->installEventFilter(&trail_);
+        check(QTest::qWaitForWindowExposed(window_), "the window is exposed");
+        window_->requestActivate();
+        check(QTest::qWaitForWindowActive(window_), "the window is active");
+
+        out_ << "platform " << QGuiApplication::platformName() << ", Qt " << qVersion()
+             << ", graphics API " << int(window_->rendererInterface()->graphicsApi())
+             << ", device pixel ratio " << window_->devicePixelRatio() << Qt::endl;
+
+        library_ = item("library");
+        viewer_ = item("viewer");
+        grid_ = library_ ? item("galleryGrid", library_) : nullptr;
+        check(library_ && viewer_ && grid_, "library, viewer and grid exist");
+        return grid_ != nullptr;
+    }
+
+    bool delegatesBounded()
+    {
+        const int live = library_->property("liveDelegates").toInt();
+        return live > 0 && live <= 200;
+    }
+
+    void virtualisation()
+    {
+        check(gallery_.count() == 50000, "the gallery holds 50 000 items");
+        check(grid_->property("count").toInt() == 50000, "the grid sees all of them");
+        check(waitFor([this] { return delegatesBounded(); }),
+              QStringLiteral("only visible delegates exist (%1)").arg(library_->property("liveDelegates").toInt()));
+    }
+
+    bool currentBelowHeader()
+    {
+        auto *current = grid_->property("currentItem").value<QQuickItem *>();
+        if (!current)
+            return false;
+        const QRectF rect = sceneRect(current);
+        return rect.top() >= 175 && rect.top() + 168 <= window_->height() + 1;
+    }
+
+    void galleryKeyboard()
+    {
+        check(waitFor([this] { return grid_->hasActiveFocus(); }), "the grid has keyboard focus");
+        grid_->setProperty("currentIndex", 0);
+        key(Qt::Key_Right);
+        check(gridIndex() == 1, "Right moves to the next photo");
+        key(Qt::Key_Down);
+        check(gridIndex() == 1 + columns(), "Down moves one row");
+        key(Qt::Key_Up);
+        key(Qt::Key_Left);
+        check(gridIndex() == 0, "Up and Left return");
+        key(Qt::Key_End);
+        check(gridIndex() == 49999, "End jumps to the last photo");
+        check(waitFor([this] { return currentBelowHeader(); }), "the last photo is on screen");
+        check(delegatesBounded(),
+              QStringLiteral("delegates stay bounded after the jump (%1)").arg(library_->property("liveDelegates").toInt()));
+        key(Qt::Key_PageUp);
+        check(gridIndex() < 49999 && currentBelowHeader(), "Page Up scrolls and keeps the selection visible");
+        key(Qt::Key_Home);
+        check(gridIndex() == 0 && waitFor([this] { return currentBelowHeader(); }), "Home returns to the start");
+        const int page = columns() * grid_->property("rowsPerPage").toInt();
+        key(Qt::Key_PageDown);
+        check(gridIndex() == page && currentBelowHeader(), "Page Down moves one screen");
+        key(Qt::Key_PageDown);
+        grid_->setProperty("contentY", grid_->property("contentY").toReal() + 90);
+        grab("library-scrolled");  // Tiles pass under the glass header.
+        key(Qt::Key_Home);
+    }
+
+    bool ready(const QString &id)
+    {
+        const bool done =
+            waitFor([&] { return session_.state() == ViewerSession::Ready && session_.currentId() == id; });
+        if (!done)
+            describe("expected " + id);
+        return done;
+    }
+
+    // Extra context under a failed check.
+    void describe(const QString &what)
+    {
+        out_ << "      " << what << "; state " << int(session_.state()) << ", open '"
+             << session_.currentId() << "', grid row " << gridIndex() << ", grid focus "
+             << grid_->hasActiveFocus() << ", window active " << window_->isActive() << Qt::endl;
+        out_ << "      trail: " << trail_.text() << Qt::endl;
+    }
+
+    // The thumbnail of the open photo is fully inside the filmstrip.
+    void checkFilmstrip(const QString &when)
+    {
+        auto *strip = item("filmstripList", viewer_);
+        if (!strip) {
+            check(false, "the filmstrip exists");
+            return;
+        }
+        QRectF found;
+        const bool shown = waitFor([&] {
+            auto *content = strip->property("contentItem").value<QQuickItem *>();
+            for (QQuickItem *slide : content->childItems()) {
+                if (!slide->isVisible() || !slide->property("current").toBool())
+                    continue;
+                found = sceneRect(slide);
+                return sceneRect(strip).adjusted(-1, -1, 1, 1).contains(found);
+            }
+            return false;
+        }, 2000);
+        check(shown, "the filmstrip shows the open photo " + when);
+        if (!shown) {
+            out_ << "      row " << session_.currentRow() << ", strip count " << strip->property("count").toInt()
+                 << ", contentX " << strip->property("contentX").toReal() << ", originX "
+                 << strip->property("originX").toReal() << ", slide x " << found.x() << Qt::endl;
+        }
+    }
+
+    void viewerKeyboard()
+    {
+        key(Qt::Key_Right);
+        press(Qt::Key_Return);  // No wait: the decode must still be pending.
+        check(session_.state() == ViewerSession::Loading, "Enter opens and reports loading");
+        check(ready("demo-00002"), "the frame arrives");
+        check(viewer_->isVisible() && !library_->isVisible(), "the viewer replaces the library");
+        check(session_.frameSize() == QSize(2400, 1600), "the frame has the decoded size");
+        checkFilmstrip("after opening");
+        key(Qt::Key_End);  // The very last item is one of the damaged ones.
+        check(waitFor([this] { return session_.currentId() == "demo-50000"; }), "End opens the last photo");
+        key(Qt::Key_Left);
+        check(ready("demo-49999"), "Left from the end opens its neighbour");
+        checkFilmstrip("at the end of 50 000");
+        key(Qt::Key_Home);
+        check(ready("demo-00001"), "Home opens the first photo");
+        checkFilmstrip("back at the start");
+        key(Qt::Key_Right);
+        check(ready("demo-00002"), "Right opens the second photo");
+
+        key(Qt::Key_Right);
+        check(ready("demo-00003"), "Right opens the next photo");
+        key(Qt::Key_Left);
+        check(ready("demo-00002"), "Left opens the previous photo");
+
+        key(Qt::Key_Plus, Qt::ShiftModifier);
+        check(viewer_->property("zoom").toReal() > 1.3, "+ zooms in");
+        key(Qt::Key_0);
+        check(qFuzzyCompare(viewer_->property("zoom").toReal(), 1.0), "0 fits the window");
+        key(Qt::Key_1);
+        check(std::abs(viewer_->property("pixelScale").toReal() * window_->devicePixelRatio() - 1) < .01,
+              "1 shows actual pixels");
+        key(Qt::Key_R);
+        check(viewer_->property("turns").toInt() == 1, "R rotates");
+        key(Qt::Key_R, Qt::ShiftModifier);
+        check(viewer_->property("turns").toInt() == 0, "Shift+R rotates back");
+
+        auto *next = item("nextPanel", viewer_);
+        check(next != nullptr, "the next button exists");
+        if (next) {
+            ensureActive();
+            QTest::mouseClick(window_, Qt::LeftButton, Qt::NoModifier, sceneRect(next).center().toPoint());
+            check(ready("demo-00003"), "a click on the glass button navigates");
+        }
+
+        key(Qt::Key_Escape);
+        check(session_.state() == ViewerSession::Closed, "Escape closes the viewer");
+        check(waitFor([this] { return grid_->hasActiveFocus(); }), "focus returns to the grid");
+        check(gridIndex() == 2, "the grid selects the photo that was open");
+    }
+
+    void staleResults()
+    {
+        backend_.setLatency(150);
+        session_.open("demo-00001");
+        key(Qt::Key_Right);
+        key(Qt::Key_Right);
+        key(Qt::Key_Right);  // demo-00004 is the portrait one.
+        check(ready("demo-00004"), "the last of several quick requests wins");
+        QTest::qWait(500);
+        check(session_.currentId() == "demo-00004" && session_.frameSize() == QSize(1600, 2400),
+              "no earlier result replaces it");
+        key(Qt::Key_Escape);
+        backend_.setLatency(90);
+    }
+
+    void errorState()
+    {
+        waitFor([this] { return grid_->hasActiveFocus(); });
+        grid_->setProperty("currentIndex", 999);
+        QTest::qWait(50);
+        const bool focused = grid_->hasActiveFocus();
+        key(Qt::Key_Return);
+        const bool failed = waitFor([this] { return session_.state() == ViewerSession::Failed; });
+        check(failed, "a damaged file reports an error");
+        if (!failed)
+            describe(QStringLiteral("grid focus before Enter %1").arg(focused));
+        auto *panel = item("errorPanel", viewer_);
+        check(panel && panel->isVisible() && !session_.errorText().isEmpty(), "the error is on screen");
+        grab("viewer-error");
+        key(Qt::Key_Escape);
+        check(session_.state() == ViewerSession::Closed, "Escape leaves the error");
+    }
+
+    void search()
+    {
+        waitFor([this] { return grid_->hasActiveFocus(); });
+        grid_->setProperty("currentIndex", 0);
+        auto *input = item("searchInput", library_);
+        check(input != nullptr, "the search field exists");
+        if (!input)
+            return;
+        key(Qt::Key_F, Qt::ControlModifier);
+        check(waitFor([&] { return input->hasActiveFocus(); }), "Ctrl+F focuses search");
+        type("00042");
+        check(waitFor([this] { return gallery_.count() == 1; }), "typing filters the gallery");
+        key(Qt::Key_Down);
+        check(waitFor([this] { return grid_->hasActiveFocus(); }), "Down leaves the field for the grid");
+        key(Qt::Key_Return);
+        check(ready("demo-00042"), "the filtered result opens by its stable id");
+        key(Qt::Key_Escape);
+        waitFor([this] { return grid_->hasActiveFocus(); });
+        key(Qt::Key_F, Qt::ControlModifier);
+        key(Qt::Key_Escape);
+        check(waitFor([this] { return gallery_.count() == 50000; }), "Escape clears the search");
+        check(waitFor([this] { return gridIndex() == 41; }), "the same photo stays selected after the reset");
+        key(Qt::Key_Escape);
+        check(waitFor([this] { return grid_->hasActiveFocus(); }), "a second Escape returns to the grid");
+        key(Qt::Key_Home);
+    }
+
+    static bool close(const QColor &a, const QColor &b)
+    {
+        return std::abs(a.red() - b.red()) < 12 && std::abs(a.green() - b.green()) < 12
+               && std::abs(a.blue() - b.blue()) < 12;
+    }
+    QColor headerGapColor(const QImage &image) const
+    {
+        // Between the title panel and the window buttons.
+        const qreal ratio = window_->devicePixelRatio();
+        return image.pixelColor(int((window_->width() - 260) * ratio), int(40 * ratio));
+    }
+
+    void themes()
+    {
+        const QImage dark = grab("library-dark");
+        check(close(headerGapColor(dark), QColor("#12100c")),
+              "dark background is #12100c (got " + headerGapColor(dark).name() + ")");
+        key(Qt::Key_T, Qt::ControlModifier);
+        const QImage light = grab("library-light");
+        check(close(headerGapColor(light), QColor("#f5eacc")),
+              "light background is #f5eacc (got " + headerGapColor(light).name() + ")");
+        key(Qt::Key_Return);
+        check(ready("demo-00001"), "the viewer opens in the light theme");
+        checkFilmstrip("after reopening");
+        grab("viewer-light");
+        key(Qt::Key_Escape);
+        key(Qt::Key_T, Qt::ControlModifier);
+        key(Qt::Key_Return);
+        check(ready("demo-00001"), "the viewer opens in the dark theme");
+        grab("viewer-dark");
+        key(Qt::Key_Escape);
+    }
+
+    // Every named panel is inside the window and none overlaps another.
+    void checkLayout(QQuickItem *view, const QStringList &names, const QString &what)
+    {
+        QStringList problems;
+        QList<std::pair<QString, QRectF>> rects;
+        for (const QString &name : names) {
+            QQuickItem *panel = view->findChild<QQuickItem *>(name);
+            if (!panel) {
+                problems << name + " is missing";
+                continue;
+            }
+            if (!panel->isVisible())
+                continue;
+            const QRectF rect = sceneRect(panel);
+            if (!QRectF(0, 0, window_->width(), window_->height()).contains(rect))
+                problems << name + " leaves the window";
+            for (const auto &[other, otherRect] : rects) {
+                if (rect.intersects(otherRect))
+                    problems << name + " overlaps " + other;
+            }
+            rects.append({name, rect});
+        }
+        check(problems.isEmpty(), what + (problems.isEmpty() ? QString() : ": " + problems.join(", ")));
+    }
+
+    bool resizeTo(int width, int height)
+    {
+        window_->resize(width, height);
+        const bool done = waitFor([&] {
+            return window_->width() == width && window_->height() == height
+                   && int(library_->width()) == width && int(viewer_->width()) == width;
+        });
+        QTest::qWait(250);
+        return done;
+    }
+
+    void resizing()
+    {
+        const QStringList libraryPanels{"brandPanel", "windowActions", "modesPanel", "searchPanel",
+                                        "scopePanel", "toolsPanel"};
+        const QStringList viewerPanels{"backPanel", "windowActions", "previousPanel", "nextPanel",
+                                       "zoomPanel", "actionDock", "editPanel", "filmstrip"};
+        for (const QSize size : {QSize(800, 560), QSize(1500, 940)}) {
+            const QString label = QStringLiteral("%1x%2").arg(size.width()).arg(size.height());
+            check(resizeTo(size.width(), size.height()), "resize to " + label);
+            const int expected = (size.width() - 48 + 20) / 200;
+            check(columns() == expected, QStringLiteral("%1 columns at %2").arg(expected).arg(label));
+            check(delegatesBounded(), "delegates stay bounded at " + label);
+            checkLayout(library_, libraryPanels, "library chrome fits at " + label);
+            grab("library-" + label);
+
+            key(Qt::Key_Return);
+            check(waitFor([this] { return session_.state() == ViewerSession::Ready; }), "photo opens at " + label);
+            QTest::qWait(250);
+            checkLayout(viewer_, viewerPanels, "viewer chrome fits at " + label);
+            grab("viewer-" + label);
+            key(Qt::Key_Escape);
+            waitFor([this] { return grid_->hasActiveFocus(); });
+        }
+        resizeTo(1280, 800);
+    }
+
+    // Standard deviation of luminance over a logical-pixel rectangle.
+    double contrast(const QImage &image, const QRectF &logical) const
+    {
+        const qreal ratio = window_->devicePixelRatio();
+        const QRect area = QRectF(logical.topLeft() * ratio, logical.size() * ratio).toAlignedRect()
+                           & image.rect();
+        double sum = 0, squares = 0;
+        for (int y = area.top(); y <= area.bottom(); ++y) {
+            for (int x = area.left(); x <= area.right(); ++x) {
+                const double value = qGray(image.pixel(x, y));
+                sum += value;
+                squares += value * value;
+            }
+        }
+        const double count = std::max(1, area.width() * area.height());
+        return std::sqrt(std::max(0.0, squares / count - (sum / count) * (sum / count)));
+    }
+
+    void blur()
+    {
+        if (window_->rendererInterface()->graphicsApi() == QSGRendererInterface::Software) {
+            skip("blur: the software scene graph draws the solid fallback");
+            return;
+        }
+        backend_.setFrames(DemoBackend::Frames::Checkerboard);
+        session_.open("demo-00001");
+        check(ready("demo-00001"), "a test pattern opens");
+        auto *dock = item("actionDock", viewer_);
+        auto *frost = item("viewerFrost", viewer_);
+        auto *chrome = item("viewerChrome", viewer_);
+        check(dock && frost && chrome, "dock, backdrop and chrome exist");
+        if (!dock || !frost || !chrome)
+            return;
+        viewer_->setProperty("chromeShown", true);
+        const QImage image = grab("viewer-blur-pattern");
+
+        // Strips of equal size: inside the dock above its icons, and just above it.
+        const QRectF panel = sceneRect(dock);
+        const QRectF under(panel.left() + 30, panel.top() + 4, panel.width() - 60, 7);
+        const QRectF beside = under.translated(0, -24);
+        const double blurred = contrast(image, under);
+        const double sharp = contrast(image, beside);
+        check(sharp > 60, QStringLiteral("the pattern is sharp outside glass (%1)").arg(sharp, 0, 'f', 1));
+        check(blurred < sharp * .25, QStringLiteral("and blurred under the panel (%1)").arg(blurred, 0, 'f', 1));
+
+        check(frost->property("running").toBool(), "blur runs while chrome shows");
+        viewer_->setProperty("chromeShown", false);
+        const bool released =
+            waitFor([&] { return !chrome->isVisible() && !frost->property("running").toBool(); });
+        check(released, QStringLiteral("blur is released when chrome hides (shown %1, visible %2, running %3)")
+                            .arg(viewer_->property("chromeShown").toBool())
+                            .arg(chrome->isVisible())
+                            .arg(frost->property("running").toBool()));
+        viewer_->setProperty("chromeShown", true);
+        session_.close();
+        backend_.setFrames(DemoBackend::Frames::Landscapes);
+    }
+
+    QQmlApplicationEngine &engine_;
+    DemoBackend &backend_;
+    GalleryModel &gallery_;
+    ViewerSession &session_;
+    const QString shots_;
+    QQuickWindow *window_ = nullptr;
+    QQuickItem *library_ = nullptr;
+    QQuickItem *viewer_ = nullptr;
+    QQuickItem *grid_ = nullptr;
+    QTextStream out_{stdout};
+    Trail trail_;
+    int passed_ = 0;
+    int failed_ = 0;
+    int skipped_ = 0;
+    int interruptions_ = 0;
+};
+
+}  // namespace
+
+int runSmoke(QQmlApplicationEngine &engine, DemoBackend &backend, GalleryModel &gallery,
+             ViewerSession &session, const QString &screenshotDirectory)
+{
+    return Smoke(engine, backend, gallery, session, screenshotDirectory).run();
+}
+
+}  // namespace vetro
