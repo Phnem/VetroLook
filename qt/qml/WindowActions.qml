@@ -3,34 +3,37 @@ import QtQuick
 GlassPanel {
     id: actions
     required property Window window
-    required property color ink
-    implicitWidth: 120
-    implicitHeight: 44
+    readonly property bool maximized: window.visibility === Window.Maximized
+    objectName: "windowActions"
+    width: 118
+    height: 44
     radius: 22
+
+    function toggleMaximized() {
+        if (maximized)
+            window.showNormal()
+        else
+            window.showMaximized()
+    }
 
     Row {
         anchors.centerIn: parent
         IconButton {
+            width: 36
             text: qsTr("Minimize")
-            glyph: "minus"
-            ink: actions.ink
+            glyph: "minimize"
             onClicked: actions.window.showMinimized()
         }
         IconButton {
-            text: actions.window.visibility === Window.Maximized ? qsTr("Restore") : qsTr("Maximize")
-            glyph: actions.window.visibility === Window.Maximized ? "restore" : "maximize"
-            ink: actions.ink
-            onClicked: {
-                if (actions.window.visibility === Window.Maximized)
-                    actions.window.showNormal()
-                else
-                    actions.window.showMaximized()
-            }
+            width: 36
+            text: actions.maximized ? qsTr("Restore") : qsTr("Maximize")
+            glyph: actions.maximized ? "restore" : "maximize"
+            onClicked: actions.toggleMaximized()
         }
         IconButton {
+            width: 36
             text: qsTr("Close")
             glyph: "close"
-            ink: actions.ink
             onClicked: actions.window.close()
         }
     }

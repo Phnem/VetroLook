@@ -1,50 +1,66 @@
 import QtQuick
 
+// The one material of the interface: local blur, neutral tint, grain, outer edge,
+// inner highlight and a soft shadow. It also swallows pointer input, so nothing
+// scrolled underneath can be clicked through it.
 Item {
     id: panel
     required property FrostBackdrop frost
-    required property bool light
     property real radius: 22
-    property point backdropPosition: mapToItem(frost, 0, 0)
-    // All panels are direct children of the stationary chrome overlay.
-    onXChanged: backdropPosition = mapToItem(frost, 0, 0)
-    onYChanged: backdropPosition = mapToItem(frost, 0, 0)
+    // Position inside the backdrop. A panel that is a direct child of an item
+    // covering the backdrop needs no change.
+    property point origin: Qt.point(x, y)
 
-    Rectangle {
-        anchors.fill: parent
-        anchors.margins: -1
-        y: 2
-        radius: panel.radius + 1
-        color: "#24000000"
+    Repeater {
+        model: [0.10, 0.06, 0.03]
+        Rectangle {
+            required property int index
+            required property real modelData
+            readonly property real spread: index * 2 + 2
+            x: -spread
+            y: -spread + 2
+            width: panel.width + spread * 2
+            height: panel.height + spread * 2
+            radius: panel.radius + spread
+            color: "transparent"
+            border.width: 2
+            border.color: Qt.rgba(0, 0, 0, modelData)
+        }
     }
 
     ShaderEffect {
         anchors.fill: parent
-        visible: panel.frost.available
-        property variant source: panel.frost.texture
+        visible: panel.frost.running
+        property var source: panel.frost.texture
         property size backdropSize: Qt.size(panel.frost.width, panel.frost.height)
-        property point panelOffset: panel.backdropPosition
+        property point panelOffset: panel.origin
         property size panelSize: Qt.size(width, height)
-        property real cornerRadius: panel.radius
-        property color tint: panel.light ? Qt.rgba(.99, .95, .86, .36) : Qt.rgba(.16, .14, .115, .28)
-        property color edge: panel.light ? Qt.rgba(1, 1, 1, .8) : Qt.rgba(1, 1, 1, .13)
-        property color innerEdge: panel.light ? Qt.rgba(1, 1, 1, .34) : Qt.rgba(1, 1, 1, .055)
-        fragmentShader: "qrc:/shaders/glass.frag.qsb"
+        property real cornerRadius: Math.min(panel.radius, width / 2, height / 2)
+        property color tint: Theme.glass
+        property color edge: Theme.glassEdge
+        property color innerEdge: Theme.glassLift
+        fragmentShader: "qrc:/shaders/shaders/glass.frag.qsb"
     }
 
     Rectangle {
-        visible: !panel.frost.available
+        visible: !panel.frost.running
         anchors.fill: parent
         radius: panel.radius
-        color: panel.light ? "#f0ebdf" : "#28251f"
-        border.color: panel.light ? "#fffaf0" : "#41403a"
+        color: Theme.glassFallback
+        border.color: Theme.glassEdge
 
         Rectangle {
             anchors.fill: parent
             anchors.margins: 1
-            radius: parent.radius - 1
+            radius: Math.max(0, parent.radius - 1)
             color: "transparent"
-            border.color: panel.light ? "#faefdf" : "#332f29"
+            border.color: Theme.glassLift
         }
+    }
+
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.AllButtons
+        hoverEnabled: true
     }
 }
