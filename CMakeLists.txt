@@ -97,8 +97,9 @@ set_target_properties(dav1d::dav1d PROPERTIES IMPORTED_LOCATION "${CMAKE_CURRENT
 set(AVIF_CODEC_DAV1D SYSTEM CACHE STRING "" FORCE)
 set(AVIF_LIBYUV OFF CACHE STRING "" FORCE)
 add_subdirectory("${ROOT}/libavif" avif EXCLUDE_FROM_ALL)
+set(VETRO_MPV_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpv" CACHE PATH "libmpv development package used by the viewer and probes")
 add_executable(VetroLook WIN32 src/main.cpp src/browser.cpp src/smartgallery.cpp src/media.cpp src/modes.cpp src/shellmedia.cpp src/videomode.cpp src/mpvengine.cpp src/preview.cpp src/subtitles.cpp src/mediastate.cpp src/streaming.cpp src/resolver.cpp src/transcript.cpp src/ai.cpp src/enhance.cpp src/smtc.cpp src/capability.cpp src/pacing.cpp src/governor.cpp src/gfx.cpp src/pipeline.cpp src/theme.cpp src/meta.cpp src/metaread.cpp src/metacache.cpp src/favourites.cpp src/lensdb.cpp src/thumbs.cpp src/index.cpp src/usn.cpp src/dnd.cpp src/actions.cpp src/shellreg.cpp src/share.cpp src/decoders.cpp src/psd.cpp src/wuffs.cpp src/explorer.cpp src/integrations.cpp src/tc_ini.cpp third_party/exif.cpp resources/app.rc)
-target_include_directories(VetroLook PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpv/include" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/whisper/include" "${ROOT}/libjpeg-turbo/src" "${CMAKE_BINARY_DIR}/jpeg" "${ROOT}/libwebp/src" "${ROOT}/tinyexr/deps/miniz" third_party)
+target_include_directories(VetroLook PRIVATE "${VETRO_MPV_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/third_party/whisper/include" "${ROOT}/libjpeg-turbo/src" "${CMAKE_BINARY_DIR}/jpeg" "${ROOT}/libwebp/src" "${ROOT}/tinyexr/deps/miniz" third_party)
 target_compile_definitions(VetroLook PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX LIBRAW_NODLL _CRT_SECURE_NO_WARNINGS)
 target_compile_options(VetroLook PRIVATE /W4 /utf-8 /O2 /Gy /Gw /MP)
 target_link_options(VetroLook PRIVATE /OPT:REF /OPT:ICF /INCREMENTAL:NO)
@@ -115,10 +116,10 @@ set_target_properties(VetroLook PROPERTIES OUTPUT_NAME "VetroLook" RUNTIME_OUTPU
 # The playback library travels beside the executable, and is loaded by name from
 # there the first time a film is opened. A build without it is still a complete
 # image viewer; it simply reports that video cannot be played.
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpv/libmpv-2.dll")
+if(EXISTS "${VETRO_MPV_DIR}/libmpv-2.dll")
  add_custom_command(TARGET VetroLook POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
-   "${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpv/libmpv-2.dll" "$<TARGET_FILE_DIR:VetroLook>/libmpv-2.dll"
+   "${VETRO_MPV_DIR}/libmpv-2.dll" "$<TARGET_FILE_DIR:VetroLook>/libmpv-2.dll"
   COMMENT "Copying the playback library")
 endif()
 add_custom_command(TARGET VetroLook POST_BUILD
@@ -166,7 +167,6 @@ add_executable(VetroFilmstripStressTests EXCLUDE_FROM_ALL src/media.cpp src/shel
 # Prototype B: the feasibility gate for Video Mode's presentation path. Builds
 # only when the libmpv development package has been fetched into third_party.
 # See docs/STAGES.md and tools/fetch-mpv.ps1.
-set(VETRO_MPV_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpv")
 if(EXISTS "${VETRO_MPV_DIR}/mpv.lib" AND EXISTS "${VETRO_MPV_DIR}/include/mpv/client.h")
  add_executable(VetroMpvProbe EXCLUDE_FROM_ALL tests/mpv-composition-probe.cpp)
  target_include_directories(VetroMpvProbe PRIVATE "${VETRO_MPV_DIR}/include")

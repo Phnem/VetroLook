@@ -17,7 +17,7 @@
 //   * the picture survives a resize driven by `d3d11-composition-size`;
 //   * pause, seek and resume behave, and the clock keeps its own time.
 //
-// Usage: VetroMpvProbe <media file> [seconds]
+// Usage: VetroMpvProbe <media file> [seconds] [--hdr] [--subtitles] [--vsr]
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
@@ -26,6 +26,7 @@
 #include <wrl/client.h>
 #include <chrono>
 #include <cstdio>
+#include <cwchar>
 #include <string>
 using Microsoft::WRL::ComPtr;
 
@@ -117,14 +118,24 @@ void Wait(mpv_handle* mpv,double ms){
 
 int wmain(int argc,wchar_t** argv){
  if(argc<2){
-  printf("usage: VetroMpvProbe <media file> [seconds]\n");
+  printf("usage: VetroMpvProbe <media file> [seconds] [--hdr] [--subtitles] [--vsr]\n");
   return 2;
  }
  double seconds=argc>2?_wtof(argv[2]):8.0;
+ bool hdr=false,subtitles=false,vsr=false;
+ for(int i=3;i<argc;i++){
+  if(!std::wcscmp(argv[i],L"--hdr"))hdr=true;
+  else if(!std::wcscmp(argv[i],L"--subtitles"))subtitles=true;
+  else if(!std::wcscmp(argv[i],L"--vsr"))vsr=true;
+  else return 2;
+ }
  int width=1280,height=720;
 
  Check(MakeWindow(width,height),"window without a redirection surface");
- Check(MakeComposition(),"D3D11 device, composition device, visual tree");
+ if(!window)return 1;
+ bool compositionReady=MakeComposition();
+ Check(compositionReady,"D3D11 device, composition device, visual tree");
+ if(!compositionReady)return 1;
  ShowWindow(window,SW_SHOW);
 
  auto started=std::chrono::steady_clock::now();
@@ -163,6 +174,16 @@ int wmain(int argc,wchar_t** argv){
   }
  }
  Check(optionsAccepted,"every composition option accepted by this build");
+ if(hdr){
+  const Option hdrOptions[]={
+   {"d3d11-output-format","rgb10_a2"},{"d3d11-output-csp","pq"},
+   {"target-prim","bt.2020"},{"target-trc","pq"}
+  };
+  for(const auto& option:hdrOptions)
+   Check(mpv_set_option_string(mpv,option.name,option.value)>=0,"HDR option accepted",option.name);
+ }
+ if(subtitles)
+  Check(mpv_set_option_string(mpv,"sub-auto","fuzzy")>=0,"sidecar subtitle discovery enabled");
  mpv_request_log_messages(mpv,"warn");
 
  int rc=mpv_initialize(mpv);
@@ -206,7 +227,11 @@ int wmain(int argc,wchar_t** argv){
  Check(SUCCEEDED(hr),"composition commit");
 
  DXGI_SWAP_CHAIN_DESC description{};
- if(SUCCEEDED(swapchain->GetDesc(&description))){
+ bool swapchainDescribed=SUCCEEDED(swapchain->GetDesc(&description));
+ if(hdr)
+  Check(swapchainDescribed&&description.BufferDesc.Format==DXGI_FORMAT_R10G10B10A2_UNORM,
+        "HDR swapchain uses 10-bit RGB");
+ if(swapchainDescribed){
   snprintf(detail,sizeof detail,"%ux%u, %u buffers, format %u, hwnd %p",
    description.BufferDesc.Width,description.BufferDesc.Height,description.BufferCount,
    unsigned(description.BufferDesc.Format),(void*)description.OutputWindow);
@@ -217,6 +242,10 @@ int wmain(int argc,wchar_t** argv){
  double first=Real(mpv,"time-pos",-1);
  snprintf(detail,sizeof detail,"time-pos %.2f s",first);
  Check(first>0,"the clock is running",detail);
+ if(hdr){
+  auto gamma=Text(mpv,"video-params/gamma");
+  Check(gamma=="pq","fixture decoded with the PQ transfer function",gamma.c_str());
+ }
  std::string decoder=Text(mpv,"video-codec"),hwdec=Text(mpv,"hwdec-current");
  printf("     video-codec=%s hwdec-current=%s video-params=%sx%s\n",
   decoder.c_str(),hwdec.c_str(),Text(mpv,"video-params/w").c_str(),Text(mpv,"video-params/h").c_str());
@@ -253,6 +282,10 @@ int wmain(int argc,wchar_t** argv){
  double sought=Real(mpv,"time-pos",-1);
  snprintf(detail,sizeof detail,"time-pos %.2f s, %.0f ms to settle",sought,Milliseconds(seekStart));
  Check(rc>=0&&sought>4.0&&sought<6.5,"exact seek while paused lands where it was asked to",detail);
+ if(subtitles){
+  auto subtitle=Text(mpv,"sub-text");
+  Check(!subtitle.empty(),"sidecar subtitle produces text at the seek position",subtitle.c_str());
+ }
 
  mpv_set_property_string(mpv,"pause","no");
  Wait(mpv,900);
@@ -269,8 +302,16 @@ int wmain(int argc,wchar_t** argv){
  // output the picture lands on: it reports no target colour space and no
  // reference luminance. SDR is unaffected; HDR output needs Vetro Look to tell
  // mpv what the display is, which is the colour work of a later stage.
- printf("     note: target-colorspace is empty in composition mode; HDR output will\n"
-        "     need the display's colour space supplied from this side (stage 3).\n");
+ if(vsr){
+  rc=mpv_set_property_string(mpv,"vf","d3d11vpp=scaling-mode=nvidia:scale=1.50");
+  Check(rc>=0,"VSR filter configured",rc<0?mpv_error_string(rc):"");
+  Wait(mpv,700);
+  auto width=Int(mpv,"video-out-params/w");
+  auto inputWidth=Int(mpv,"video-params/w");
+  snprintf(detail,sizeof detail,"%lld -> %lld px",(long long)inputWidth,(long long)width);
+  Check(inputWidth>0&&width==(inputWidth*3)/2,"D3D11 filter produces scaled frames",detail);
+ }
+ if(hdr)printf("     HDR monitor output and luminance require a separate display check.\n");
 
  printf("     watching for %.0f s -- look at the window\n",seconds);
  Wait(mpv,seconds*1000);

@@ -47,6 +47,9 @@ packaging/msix/local-test/
 packaging/inno/tests/out/
 packaging/wix/VetroLook.media.wxi
 
+# Local migration measurements and unpacked dependency candidates
+/artifacts/qt-migration/
+
 # Local working copies and notes
 backups/
 .vs/
