@@ -16,8 +16,7 @@ struct AssetInfo {
     QUrl thumbnail;  // Any URL a QML Image can load, e.g. an image provider.
 };
 
-// The one seam between the shell and whatever supplies media. The synthetic
-// DemoBackend implements it today; the engine adapter implements it later.
+// Interface shared by the synthetic gallery and the real file backend.
 //
 // Threading: methods are called on the object's thread. frameReady and
 // frameFailed may be emitted from any thread, and from inside requestFrame().

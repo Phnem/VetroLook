@@ -1,5 +1,5 @@
-# Standalone Qt Quick shell for Vetro Look. Nothing here depends on the root
-# project; configure this directory directly.
+# Configure this directory directly for the Qt Quick shell. A complete
+# integration checkout also offers a backend for real photos.
 cmake_minimum_required(VERSION 3.25)
 project(VetroLookQtShell VERSION 0.1.0 LANGUAGES CXX)
 
@@ -29,6 +29,25 @@ target_include_directories(VetroLookQtShell PRIVATE src src/session src/demo)
 set_target_properties(VetroLookQtShell PROPERTIES WIN32_EXECUTABLE FALSE)
 target_link_libraries(VetroLookQtShell PRIVATE
     Qt6::Quick Qt6::QuickControls2 Qt6::Test)
+
+set(engine_available OFF)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../src/image-files.h")
+    set(engine_available ON)
+endif()
+option(VETRO_SHELL_WITH_ENGINE "Link the Qt-free Vetro media engine" ${engine_available})
+if(VETRO_SHELL_WITH_ENGINE)
+    function(add_vetro_engine)
+        set(VETRO_ENGINE_ONLY ON)
+        set(BUILD_TESTING OFF)
+        set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+        add_subdirectory(".." vetro-engine EXCLUDE_FROM_ALL)
+    endfunction()
+    add_vetro_engine()
+    target_link_libraries(VetroLookQtShell PRIVATE vetro_engine)
+    target_sources(VetroLookQtShell PRIVATE src/engine/enginebackend.cpp src/engine/enginebackend.h)
+    target_include_directories(VetroLookQtShell PRIVATE src/engine)
+    target_compile_definitions(VetroLookQtShell PRIVATE VETRO_SHELL_WITH_ENGINE)
+endif()
 
 set(QML_FILES
     FrostBackdrop GlassPanel Icon IconButton LabelButton LibraryView Main
@@ -65,14 +84,21 @@ if(BUILD_TESTING)
 
     add_test(NAME shell-smoke COMMAND VetroLookQtShell --smoke)
     set_tests_properties(shell-smoke PROPERTIES TIMEOUT 180)
+    set(shell_tests session-contract shell-smoke)
+    if(VETRO_SHELL_WITH_ENGINE)
+        add_test(NAME engine-folder COMMAND VetroLookQtShell --engine-smoke
+            --folder "${CMAKE_CURRENT_SOURCE_DIR}/../libjpeg-turbo/testimages")
+        set_tests_properties(engine-folder PROPERTIES TIMEOUT 45)
+        list(APPEND shell_tests engine-folder)
+    endif()
 
     # Without a console Qt on Windows logs to the debugger; keep it in ctest.
-    set_tests_properties(session-contract shell-smoke PROPERTIES
+    set_tests_properties(${shell_tests} PROPERTIES
         ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
 
     if(WIN32)
         # Let ctest find the Qt DLLs of the SDK this tree was configured with.
-        set_tests_properties(session-contract shell-smoke PROPERTIES
+        set_tests_properties(${shell_tests} PROPERTIES
             ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
     endif()
 endif()
