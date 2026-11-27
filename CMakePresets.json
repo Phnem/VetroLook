@@ -1,0 +1,33 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "engine-windows",
+      "displayName": "Vetro engine on Windows x64",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build-engine-windows",
+      "cacheVariables": {
+        "VETRO_ENGINE_ONLY": "ON"
+      }
+    },
+    {
+      "name": "engine-linux",
+      "displayName": "Vetro engine on Linux",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-engine-linux",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "VETRO_ENGINE_ONLY": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "engine-windows", "configurePreset": "engine-windows", "configuration": "Release" },
+    { "name": "engine-linux", "configurePreset": "engine-linux" }
+  ],
+  "testPresets": [
+    { "name": "engine-windows", "configurePreset": "engine-windows", "configuration": "Release", "output": { "outputOnFailure": true } },
+    { "name": "engine-linux", "configurePreset": "engine-linux", "output": { "outputOnFailure": true } }
+  ]
+}

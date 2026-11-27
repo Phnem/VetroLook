@@ -9,6 +9,7 @@
 // file first. It is also not made by the extension alone: a `.mp4` that is
 // really a Matroska stream, or a `.dat` that is really an MP4, should open.
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -41,7 +42,7 @@ struct MediaRoute{
 
 // The extension hint. Cheap, synchronous, wrong for mislabelled files, and the
 // only thing available for a path that does not exist yet.
-MediaKind KindFromExtension(const std::wstring& path);
+MediaKind KindFromExtension(const std::filesystem::path& path);
 
 // Signature classification over a header. `size` may be short; every probe
 // checks what it needs before reading. This is the whole probe logic, kept free
@@ -50,7 +51,7 @@ MediaRoute RouteForBytes(const uint8_t* bytes,size_t size);
 
 // Extension hint, then a bounded header read, then the signature's answer where
 // it has one. Reads at most HeaderProbeBytes and never blocks on more.
-MediaRoute RouteForPath(const std::wstring& path);
+MediaRoute RouteForPath(const std::filesystem::path& path);
 
 // True for something that is an address rather than a path. Shape only: this is
 // asked on the window thread, before anything is opened, and it must not touch
@@ -78,9 +79,11 @@ bool AudioExtensionSupported(const std::wstring& extensionWithDot);
 
 // Anything the unified viewer will show or play: the set that folder navigation
 // and the filmstrip walk through. Image-only callers keep using `Supported()`.
-bool SupportedMedia(const std::wstring& path);
+bool SupportedMedia(const std::filesystem::path& path);
 
-// A stable identity for per-file state: normalised path, size and write time.
+#ifdef _WIN32
+// Legacy Windows identity for per-file state: normalised path, size and write time.
 // Two files with the same signature are the same media item as far as resume
 // position, track selection and preview cache are concerned.
 std::wstring MediaSignature(const std::wstring& path);
+#endif

@@ -5,19 +5,26 @@
 // to open, so they live in one file rather than being spread across the
 // decoders that happen to implement each format.
 #include "media.h"
-#include <windows.h>
+#include "media-file.h"
 #include <algorithm>
-#include <filesystem>
+#include <cstring>
+#include <cwctype>
 
 namespace{
 
 std::wstring Lower(std::wstring s){
  std::transform(s.begin(),s.end(),s.begin(),towlower);return s;
 }
-std::wstring ExtensionOf(const std::wstring& path){
- std::error_code ec;
- auto e=std::filesystem::path(path).extension().wstring();
- return Lower(std::move(e));
+std::wstring ExtensionOf(const std::filesystem::path& path){
+ // Supported extensions are ASCII. Ignore the filename stem, which may
+ // contain bytes that cannot be decoded as text on POSIX.
+ auto extension=path.extension().native();
+ std::wstring result;
+ for(auto c:extension){
+  if(static_cast<unsigned>(c)>127)return {};
+  result.push_back(static_cast<wchar_t>(c));
+ }
+ return result;
 }
 bool InList(const wchar_t* list,const std::wstring& ext){
  return !ext.empty()&&std::wstring(list).find(L"|"+ext+L"|")!=std::wstring::npos;
@@ -184,14 +191,14 @@ bool ImageExtensionSupported(const std::wstring& ext){return InList(ImageExtensi
 bool VideoExtensionSupported(const std::wstring& ext){return InList(VideoExtensions,Lower(ext));}
 bool AudioExtensionSupported(const std::wstring& ext){return InList(AudioExtensions,Lower(ext));}
 
-MediaKind KindFromExtension(const std::wstring& path){
+MediaKind KindFromExtension(const std::filesystem::path& path){
  auto ext=ExtensionOf(path);
  if(ImageExtensionSupported(ext))return MediaKind::Image;
  if(VideoExtensionSupported(ext))return MediaKind::Video;
  if(AudioExtensionSupported(ext))return MediaKind::Audio;
  return MediaKind::Unsupported;
 }
-bool SupportedMedia(const std::wstring& path){return KindFromExtension(path)!=MediaKind::Unsupported;}
+bool SupportedMedia(const std::filesystem::path& path){return KindFromExtension(path)!=MediaKind::Unsupported;}
 
 MediaRoute RouteForBytes(const uint8_t* bytes,size_t size){
  MediaRoute route;
@@ -245,22 +252,14 @@ MediaRoute RouteForBytes(const uint8_t* bytes,size_t size){
  return route;
 }
 
-MediaRoute RouteForPath(const std::wstring& path){
+MediaRoute RouteForPath(const std::filesystem::path& path){
  MediaRoute route;
  route.origin=MediaOrigin::LocalFile;
  auto hint=KindFromExtension(path);
  route.kind=hint;
- // Sharing flags matter: a file still being written by a camera import or a
- // screen recorder must not be locked out of being classified.
- HANDLE file=CreateFileW(path.c_str(),GENERIC_READ,
-  FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,
-  FILE_ATTRIBUTE_NORMAL|FILE_FLAG_SEQUENTIAL_SCAN,nullptr);
- if(file==INVALID_HANDLE_VALUE)return route;          // the name is all we have
  uint8_t header[HeaderProbeBytes];
- DWORD read=0;
- bool ok=ReadFile(file,header,DWORD(sizeof header),&read,nullptr)&&read>0;
- CloseHandle(file);
- if(!ok)return route;
+ auto read=ReadMediaHeader(path,header);
+ if(!read)return route;
  auto probed=RouteForBytes(header,read);
  if(probed.kind==MediaKind::Unsupported)return route; // signature unknown: trust the name
  probed.origin=MediaOrigin::LocalFile;
@@ -301,17 +300,4 @@ MediaRoute RouteForUrl(const std::wstring& url){
  // is what reports failure, not the router.
  route.kind=MediaKind::Video;route.container=L"Unresolved URL";
  return route;
-}
-
-std::wstring MediaSignature(const std::wstring& path){
- WIN32_FILE_ATTRIBUTE_DATA info{};
- uint64_t size=0,written=0;
- if(GetFileAttributesExW(path.c_str(),GetFileExInfoStandard,&info)){
-  size=(uint64_t(info.nFileSizeHigh)<<32)|info.nFileSizeLow;
-  written=(uint64_t(info.ftLastWriteTime.dwHighDateTime)<<32)|info.ftLastWriteTime.dwLowDateTime;
- }
- std::error_code ec;
- auto absolute=std::filesystem::absolute(std::filesystem::path(path),ec);
- auto normalised=Lower(ec?path:absolute.wstring());
- return normalised+L"|"+std::to_wstring(size)+L"|"+std::to_wstring(written);
 }
