@@ -1,5 +1,6 @@
 // Vetro Look, GPL-3.0-or-later.
 #include "media.h"
+#include "image-files.h"
 #include "modes.h"
 #include <array>
 #include <chrono>
@@ -44,6 +45,8 @@ int main(){
  const auto pipe=sandbox/"named-pipe.mp4";
  check(mkfifo(pipe.c_str(),0600)==0,"create the named pipe fixture");
  check(!RouteForPath(pipe).probed,"skip a named pipe without waiting for a writer");
+ check(OpenImagePreview(pipe,64).error==ImageOpenError::Unavailable,
+       "skip a named pipe during preview reads");
 #endif
 
  ModeMachine modes;

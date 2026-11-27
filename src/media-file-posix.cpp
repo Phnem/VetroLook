@@ -1,5 +1,6 @@
 // Vetro Look, GPL-3.0-or-later.
 #include "media-file.h"
+#include <algorithm>
 #include <cerrno>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -18,4 +19,25 @@ std::size_t ReadMediaHeader(const std::filesystem::path& path,std::span<uint8_t>
  }
  close(file);
  return count>0?static_cast<std::size_t>(count):0;
+}
+
+std::vector<uint8_t> ReadMediaFile(const std::filesystem::path& path,std::size_t maxBytes,
+                                   const std::function<bool()>& cancelled){
+ int file=open(path.c_str(),O_RDONLY|O_CLOEXEC|O_NONBLOCK);
+ if(file<0)return {};
+ struct Guard{int file;~Guard(){close(file);}} owner{file};
+ struct stat info{};
+ if(fstat(file,&info)!=0||!S_ISREG(info.st_mode)||info.st_size<=0||
+    static_cast<uintmax_t>(info.st_size)>maxBytes)return {};
+
+ std::vector<uint8_t> bytes(static_cast<std::size_t>(info.st_size));
+ for(std::size_t at=0;at<bytes.size();){
+  if(cancelled&&cancelled())return {};
+  auto chunk=(std::min)(bytes.size()-at,std::size_t{1}<<20);
+  auto count=read(file,bytes.data()+at,chunk);
+  if(count<0&&errno==EINTR)continue;
+  if(count<=0)return {};
+  at+=static_cast<std::size_t>(count);
+ }
+ return bytes;
 }

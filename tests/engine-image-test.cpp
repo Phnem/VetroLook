@@ -1,5 +1,6 @@
 // Vetro Look, GPL-3.0-or-later.
 #include "image-codecs.h"
+#include "image-files.h"
 #include <array>
 #include <filesystem>
 #include <fstream>
@@ -27,6 +28,19 @@ int main(int argc,char** argv){
  };
 
  try{
+  std::error_code error;
+  auto catalog=ListImageFiles(fixtures,error);
+  check(!error&&catalog.size()>2,"index a real folder of portable image formats");
+  auto file=OpenImagePreview(fixtures/"testorig.jpg",96);
+  check(file.frame&&file.frame->w==96&&file.error==ImageOpenError::None,
+        "open a JPEG from a native path and fit the preview edge");
+  check(OpenImagePreview(fixtures/"testorig.ppm",96).error==ImageOpenError::Unsupported,
+        "report an unsupported format separately from a read error");
+  check(OpenImagePreview(fixtures/"missing.jpg",96).error==ImageOpenError::Unavailable,
+        "report a missing image");
+  check(OpenImagePreview(fixtures/"testorig.jpg",96,[]{return true;}).error==ImageOpenError::Cancelled,
+        "cancel before reading a native path");
+
   auto jpeg=ReadFixture(fixtures/"testorig.jpg");
   auto full=DecodeJpeg(jpeg.data(),jpeg.size());
   check(full->w>full->h&&full->h>0&&full->tier==TierFullRes&&
