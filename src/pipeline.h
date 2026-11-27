@@ -11,11 +11,6 @@
 // FULL   the original pixel grid; only zoom, edit and export need it.
 enum class Tier{Thumb,Screen,Full};
 
-// Long edge a SCREEN frame should carry for a window whose long edge is
-// `viewportEdge` device pixels. Bucketed, so a resize by a few pixels does not
-// invalidate every cached frame.
-unsigned ScreenEdgeFor(unsigned viewportEdge);
-
 // The smallest decode that still covers `edge` on the long side.
 //
 // For a RAW file this is a three-step ladder rather than one decision: the
@@ -34,16 +29,6 @@ std::shared_ptr<Image> DecodeRawHalf(const std::wstring& path,
 // True when this file needs a demosaic to produce full-resolution pixels, and
 // so must not be decoded in full while the user is moving through a folder.
 bool IsRawPath(const std::wstring& path);
-
-// Box-filtered reduction to `edge` pixels on the long side. Returns `src`
-// itself when it is already small enough.
-std::shared_ptr<Image> Downsample(const std::shared_ptr<Image>& src,unsigned edge);
-
-// The average colour of an image, as the 1x1 reduction the backdrop wants.
-// Reads at most a few thousand pixels regardless of source size.
-bool AverageColour(const Image& src,uint8_t rgba[4]);
-// A spatial colour wash with bounded work, even for a 100 MP photograph.
-std::shared_ptr<Image> SampleBackdrop(const Image& src,unsigned edge=32);
 
 // Isolated RAW instrumentation. LibRaw exposes parse and entropy unpack as
 // separate calls, but its production dcraw_process() fuses demosaic, colour

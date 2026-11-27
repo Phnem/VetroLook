@@ -55,6 +55,27 @@ int main(int argc,char** argv){
   check(png&&png->w==full->w&&png->h==full->h&&
         png->pixels.size()==full->pixels.size(),"Wuffs decodes PNG to BGRA");
   check(!DecodeWuffs({0x89,0x50,0x4e,0x47}),"Wuffs rejects a truncated PNG");
+
+  const std::vector<uint8_t> gif={
+   'G','I','F','8','9','a',1,0,1,0,0x80,0,0,0,0,0,255,255,255,
+   0x2c,0,0,0,0,1,0,1,0,0,2,2,0x44,1,0,0x3b
+  };
+  auto gifFrame=DecodeWuffs(gif);
+  check(gifFrame&&gifFrame->w==1&&gifFrame->h==1&&gifFrame->pixels.size()==4,
+        "Wuffs decodes a GIF frame to BGRA");
+
+  auto exact=Downsample(full,edge);
+  check(exact&&exact->w==edge&&exact->h<full->h&&
+        exact->SourceW()==full->w&&exact->SourceH()==full->h&&exact->tier==TierScreenRes,
+        "box filtering fits the target and keeps the original dimensions");
+  check(Downsample(full,full->w)==full,"reuse a frame already within the target edge");
+  check(ScreenEdgeFor(1000)==1280&&ScreenEdgeFor(1920)==2560,
+        "screen preview sizes use the existing viewport buckets");
+  auto backdrop=SampleBackdrop(*full,32);
+  check(backdrop&&backdrop->w>=31&&backdrop->w<=32&&backdrop->h>0&&backdrop->h<backdrop->w,
+        "sample the existing backdrop size");
+  uint8_t average[4]{};
+  check(AverageColour(*full,average)&&average[3]==255,"average colour keeps the opaque alpha channel");
  }catch(const std::exception& error){
   std::cerr<<error.what()<<'\n';
   return 1;
