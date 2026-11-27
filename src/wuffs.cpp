@@ -1,4 +1,4 @@
-#include "image.h"
+#include "image-codecs.h"
 #define WUFFS_IMPLEMENTATION
 #define WUFFS_CONFIG__STATIC_FUNCTIONS
 #define WUFFS_CONFIG__MODULES
@@ -13,7 +13,7 @@
 #define WUFFS_CONFIG__MODULE__ZLIB
 #define WUFFS_CONFIG__DST_PIXEL_FORMAT__ENABLE_ALLOWLIST
 #define WUFFS_CONFIG__DST_PIXEL_FORMAT__ALLOW_BGRA_PREMUL
-#include "../../wuffs/release/c/wuffs-v0.4.c"
+#include "wuffs-v0.4.c"
 // Decode directly into the final CPU buffer; reject large dimensions before allocation.
 struct DirectPixels : wuffs_aux::DecodeImageCallbacks {
  std::shared_ptr<Image> image=std::make_shared<Image>();

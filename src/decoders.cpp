@@ -1,14 +1,13 @@
 #include "image.h"
+#include "image-codecs.h"
 #include "media.h"
 #include <wrl/client.h>
 #include <wincodec.h>
-#include <turbojpeg.h>
 #include <webp/decode.h>
 #include <webp/demux.h>
 #include <libraw/libraw.h>
 #include <tinyexr.h>
 #include <avif/avif.h>
-#include "exif.h"
 #include <filesystem>
 #include <fstream>
 #include <algorithm>
@@ -18,67 +17,6 @@ using Microsoft::WRL::ComPtr;
 static void Check(bool ok){if(!ok) throw std::runtime_error("decode");}
 static std::shared_ptr<Image> Allocate(unsigned w,unsigned h){Check(w&&h&&uint64_t(w)*h<=100000000);auto im=std::make_shared<Image>();im->w=w;im->h=h;im->pixels.resize(size_t(w)*h*4);return im;}
 static void Premultiply(Image& im){for(size_t i=0;i<im.pixels.size();i+=4){unsigned a=im.pixels[i+3];for(int j=0;j<3;j++)im.pixels[i+j]=uint8_t((im.pixels[i+j]*a+127)/255);}}
-// EXIF orientation, applied a row (or a cache-friendly tile) at a time. A
-// 36 megapixel preview goes through here on every RAW open, so the naive
-// per-pixel memcpy this replaced cost more than the JPEG decode itself.
-static std::shared_ptr<Image> Orient(const std::shared_ptr<Image>& src,unsigned o){
- if(o<2||o>8)return src;
- unsigned w=src->w,h=src->h;bool transpose=o>=5;
- auto out=Allocate(transpose?h:w,transpose?w:h);out->codec=src->codec;
- out->tier=src->tier;
- out->sourceW=transpose?src->SourceH():src->SourceW();
- out->sourceH=transpose?src->SourceW():src->SourceH();
- auto in=reinterpret_cast<const uint32_t*>(src->pixels.data());
- auto dst=reinterpret_cast<uint32_t*>(out->pixels.data());
- unsigned ow=out->w;
- if(!transpose){
-  for(unsigned y=0;y<h;y++){
-   const uint32_t* s=in+size_t(y)*w;
-   uint32_t* d=dst+size_t(o==3||o==4?h-1-y:y)*ow;
-   if(o==2||o==3)for(unsigned x=0;x<w;x++)d[w-1-x]=s[x];
-   else memcpy(d,s,size_t(w)*4);
-  }
- }else{
-  constexpr unsigned Tile=32;
-  for(unsigned y0=0;y0<h;y0+=Tile)for(unsigned x0=0;x0<w;x0+=Tile){
-   unsigned ylimit=(std::min)(y0+Tile,h),xlimit=(std::min)(x0+Tile,w);
-   for(unsigned y=y0;y<ylimit;y++){
-    const uint32_t* s=in+size_t(y)*w;
-    for(unsigned x=x0;x<xlimit;x++){
-     unsigned dx=y,dy=x;
-     switch(o){case 6:dx=h-1-y;break;case 7:dx=h-1-y;dy=w-1-x;break;case 8:dy=w-1-x;break;}
-     dst[size_t(dy)*ow+dx]=s[x];
-    }
-   }
-  }
- }
- return out;
-}
-// maxEdge asks the JPEG decoder for the smallest DCT scaling that still covers
-// that long edge; a filmstrip thumbnail never pays for a full-size decode.
-static std::shared_ptr<Image> Jpeg(const uint8_t* bytes,size_t size,unsigned maxEdge=0){
- auto tj=tj3Init(TJINIT_DECOMPRESS);Check(tj!=nullptr);
- struct Guard{tjhandle p;~Guard(){tj3Destroy(p);}} guard{tj};
- Check(tj3DecompressHeader(tj,bytes,size)==0);
- int fullW=tj3Get(tj,TJPARAM_JPEGWIDTH),fullH=tj3Get(tj,TJPARAM_JPEGHEIGHT);
- int w=fullW,h=fullH;
- if(maxEdge&&unsigned((std::max)(fullW,fullH))>maxEdge){
-  int count=0;auto factors=tj3GetScalingFactors(&count);
-  for(int i=0;i<count;i++){
-   int sw=TJSCALED(fullW,factors[i]),sh=TJSCALED(fullH,factors[i]);
-   if(unsigned((std::max)(sw,sh))<maxEdge||int64_t(sw)*sh>=int64_t(w)*h)continue;
-   if(tj3SetScalingFactor(tj,factors[i])==0){w=sw;h=sh;}
-  }
- }
- auto im=Allocate(w,h);
- Check(tj3Decompress8(tj,bytes,size,im->pixels.data(),0,TJPF_BGRA)==0);im->codec=L"libjpeg-turbo";
- // The asset is the full JPEG, whatever DCT scaling this decode used.
- im->sourceW=unsigned(fullW);im->sourceH=unsigned(fullH);
- im->tier=(w<fullW||h<fullH)?TierScreenRes:TierFullRes;
- easyexif::EXIFInfo exif; exif.clear();
- if(size<=UINT_MAX&&exif.parseFrom(bytes,unsigned(size))==0)im=Orient(im,exif.Orientation);
- return im;
-}
 static std::wstring Extension(const std::wstring& path){auto e=std::filesystem::path(path).extension().wstring();std::transform(e.begin(),e.end(),e.begin(),towlower);return e;}
 static constexpr const wchar_t* RawExtensions=L"|.cr2|.cr3|.nef|.arw|.dng|.raf|.rw2|.orf|.pef|";
 static bool IsRaw(const std::wstring& ext){return !ext.empty()&&std::wstring(RawExtensions).find(L"|"+ext+L"|")!=std::wstring::npos;}
@@ -128,7 +66,7 @@ static std::shared_ptr<Image> FromRawThumb(const std::wstring& path,unsigned max
   return frame;
  };
  if(p->type==LIBRAW_IMAGE_JPEG){
-  auto frame=tag(Jpeg(p->data,p->data_size,maxEdge));
+  auto frame=tag(DecodeJpeg(p->data,p->data_size,maxEdge));
   if(frame)frame->codec=L"LibRaw · best embedded JPEG preview";
   return frame;
  }
@@ -140,7 +78,7 @@ static std::shared_ptr<Image> FromRawThumb(const std::wstring& path,unsigned max
  }
  // LibRaw keeps dcraw's own flip codes, not EXIF orientation numbers.
  im->codec=L"LibRaw · best embedded bitmap preview";
- return tag(Orient(im,orientation));
+ return tag(OrientPixels(im,orientation));
 }
 static std::vector<uint8_t> ReadPrefix(const std::wstring& path,size_t limit){
  std::ifstream f(std::filesystem::path(path),std::ios::binary|std::ios::ate);
@@ -287,7 +225,7 @@ std::shared_ptr<Image> DecodeThumb(const std::wstring& path,unsigned maxEdge){
   if(IsRaw(ext))return FromRawThumb(path,maxEdge);
   if(ext==L".jpg"||ext==L".jpeg"||ext==L".jfif"){
    auto data=ReadPrefix(path,512u*1024*1024);
-   return data.empty()?std::shared_ptr<Image>():Jpeg(data.data(),data.size(),maxEdge);
+   return data.empty()?std::shared_ptr<Image>():DecodeJpeg(data.data(),data.size(),maxEdge);
   }
   if(ext==L".psd"||ext==L".psb"){
    // Photoshop's own thumbnail sits in the resource block near the head of the
@@ -296,7 +234,7 @@ std::shared_ptr<Image> DecodeThumb(const std::wstring& path,unsigned maxEdge){
    if(data.empty())return {};
    const uint8_t* preview=nullptr;size_t previewSize=0;
    DecodePsd(data.data(),data.size(),&preview,&previewSize);
-   auto frame=preview?Jpeg(preview,previewSize,maxEdge):std::shared_ptr<Image>();
+   auto frame=preview?DecodeJpeg(preview,previewSize,maxEdge):std::shared_ptr<Image>();
    // The embedded JPEG's header describes the preview, not the Photoshop
    // asset. Preserve the source dimensions from the cheap fixed PSD header.
    if(frame&&data.size()>=26&&data[0]=='8'&&data[1]=='B'&&data[2]=='P'&&data[3]=='S'){
@@ -349,10 +287,10 @@ std::shared_ptr<Image> Decode(const std::wstring& path,std::wstring& error,const
  if(data.size()>4&&!memcmp(data.data(),"8BPS",4)){
   const uint8_t* preview=nullptr;size_t previewSize=0;
   std::wstring psdError;im=DecodePsd(data.data(),data.size(),&preview,&previewSize,&psdError);
-  if(!im&&preview){im=Jpeg(preview,previewSize);im->codec=L"PSD embedded preview";}
+  if(!im&&preview){im=DecodeJpeg(preview,previewSize);im->codec=L"PSD embedded preview";}
   if(!im){error=psdError.empty()?L"This Photoshop file carries no flattened image. Re-save it with \"Maximize compatibility\" turned on.":psdError;return {};}
  }
- else if(data.size()>2&&data[0]==255&&data[1]==216)im=Jpeg(data.data(),data.size());
+ else if(data.size()>2&&data[0]==255&&data[1]==216)im=DecodeJpeg(data.data(),data.size());
  else if(ext==L".png"||ext==L".gif")im=DecodeWuffs(data);
  else if(ext==L".avif"){
  auto dec=avifDecoderCreate();Check(dec!=nullptr);struct G{avifDecoder*p;~G(){avifDecoderDestroy(p);}}g{dec};dec->codecChoice=AVIF_CODEC_CHOICE_DAV1D;dec->maxThreads=4;dec->imageSizeLimit=100000000;

@@ -39,10 +39,6 @@ bool IsRawPath(const std::wstring& path);
 // itself when it is already small enough.
 std::shared_ptr<Image> Downsample(const std::shared_ptr<Image>& src,unsigned edge);
 
-// EXIF orientation 1..8 applied to pixels. Values outside that range, and the
-// identity orientation, return `src` untouched.
-std::shared_ptr<Image> OrientPixels(const std::shared_ptr<Image>& src,unsigned orientation);
-
 // The average colour of an image, as the 1x1 reduction the backdrop wants.
 // Reads at most a few thousand pixels regardless of source size.
 bool AverageColour(const Image& src,uint8_t rgba[4]);
