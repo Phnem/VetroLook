@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.0.0-alpha — 2026-11-28 (pre-release)
+
+The first public build of the Qt Quick rewrite (Windows; Linux builds from source). It replaces the Win32 interface of 2.4 and is not yet feature complete: there is no video playback, so RTX Video Super Resolution is absent too, and there is no installer.
+
+- New library layout: the top keeps only a round menu button and the window controls; one dock at the bottom holds the Photos / Folders switch, a short search pill, and round Sort and Filter buttons.
+- Solid colours across the interface: selected controls are filled with the accent and carry white type instead of a pale tint.
+- Motion ported from Vetro Collection: the Photos / Folders pill uses the settings-switch spring with its mid-travel stretch; the search pill grows across the dock on the island spring and types with the Springy input (letters drop in, deleted ones float away, the caret glides); Sort and Filter menus grow out of their buttons on the menu spring.
+- Sorting by name, date or size in both directions, and filters by type, file size, folder scope (this folder, with subfolders, everywhere) and Smart Gallery class.
+- Smart search: every word must match the name, the folder path, the type, the year, the month (English or Russian) or the Smart Gallery class.
+- Smart Gallery: the 2.4 TinyNeXt model and calibrated policy run inside the engine through Windows ML, on one background core, with decisions cached per file version. Only confident decisions hide anything.
+- Folders view with four-photo covers, and a side menu with theme, language, library folder and Smart Gallery status.
+- Thumbnail cache on disk; thumbnails decode on every core but one at low priority (400 photos of 12 MP: 2.9 s cold, 0.15 s from the cache).
+- Resource use: an idle window renders nothing; a minimised one asks Windows for efficiency mode (EcoQoS), gives back its decoded frames and working set, and never overrides efficiency mode set by the user. The frame cache is sized from free memory and shrinks on low-memory notifications.
+- Worked around a Qt 6.12 problem where the DXGI vblank thread could stall all animations on multi-monitor desktops.
+
 ## 2.4.1 — 2026-10-27
 
 - Fixed the first-run language question closing before it could be answered. A click or key that arrives while the window is still settling (the tail of an installer's Finish click, an impatient second click on a shortcut) is now ignored. Mouse input also needs real pointer movement, or a few seconds of the window being left alone, before it counts.

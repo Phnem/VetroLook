@@ -6,7 +6,7 @@ Button {
     id: button
     property string glyph: ""
     property bool selected: false
-    readonly property color ink: selected ? Theme.accent : Theme.text
+    readonly property color ink: selected ? Theme.accentInk : Theme.text
     implicitHeight: 36
     padding: 0
     hoverEnabled: true

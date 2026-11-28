@@ -1,7 +1,7 @@
 # Configure this directory directly for the Qt Quick shell. A complete
 # integration checkout also offers a backend for real photos.
 cmake_minimum_required(VERSION 3.25)
-project(VetroLookQtShell VERSION 0.1.0 LANGUAGES CXX)
+project(VetroLookQtShell VERSION 3.0.0 LANGUAGES CXX)
 
 find_package(Qt6 6.12.0 EXACT REQUIRED
     COMPONENTS Core Gui Qml Quick QuickControls2 ShaderTools Test)
@@ -19,14 +19,26 @@ set(SESSION_SOURCES
 
 qt_add_executable(VetroLookQtShell
     src/main.cpp
+    src/resourcepolicy.cpp
+    src/resourcepolicy.h
+    src/librarycontrol.cpp
+    src/librarycontrol.h
     src/smoke.cpp
     src/smoke.h
     src/demo/demobackend.cpp
     src/demo/demobackend.h
 )
 target_include_directories(VetroLookQtShell PRIVATE src src/session src/demo)
-# A console program: the smoke test reports on stdout.
-set_target_properties(VetroLookQtShell PROPERTIES WIN32_EXECUTABLE FALSE)
+# A windowed program named VetroLook. Tests still read its output: a GUI
+# program writes to the handles a parent such as ctest hands it.
+set_target_properties(VetroLookQtShell PROPERTIES WIN32_EXECUTABLE TRUE)
+if(WIN32)
+    set_target_properties(VetroLookQtShell PROPERTIES OUTPUT_NAME VetroLook)
+    target_sources(VetroLookQtShell PRIVATE resources/vetrolook.rc)
+else()
+    # "VetroLook" is taken by the QML module's directory in the build tree.
+    set_target_properties(VetroLookQtShell PROPERTIES OUTPUT_NAME vetrolook)
+endif()
 target_link_libraries(VetroLookQtShell PRIVATE
     Qt6::Quick Qt6::QuickControls2 Qt6::Test)
 
@@ -44,14 +56,26 @@ if(VETRO_SHELL_WITH_ENGINE)
     endfunction()
     add_vetro_engine()
     target_link_libraries(VetroLookQtShell PRIVATE vetro_engine)
-    target_sources(VetroLookQtShell PRIVATE src/engine/enginebackend.cpp src/engine/enginebackend.h)
+    target_sources(VetroLookQtShell PRIVATE
+        src/engine/enginebackend.cpp src/engine/enginebackend.h
+        src/engine/thumbcache.cpp src/engine/thumbcache.h
+        src/engine/smartclassifier.cpp src/engine/smartclassifier.h
+        src/engine/smartmodel.h)
+    if(WIN32)
+        # Smart Gallery runs the 2.4.1 TinyNeXt model through Windows ML.
+        target_sources(VetroLookQtShell PRIVATE src/engine/smartmodel-win.cpp)
+        set_source_files_properties(src/engine/smartmodel-win.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
+        target_link_libraries(VetroLookQtShell PRIVATE windowsapp)
+        target_compile_definitions(VetroLookQtShell PRIVATE NOMINMAX)
+    endif()
     target_include_directories(VetroLookQtShell PRIVATE src/engine)
     target_compile_definitions(VetroLookQtShell PRIVATE VETRO_SHELL_WITH_ENGINE)
 endif()
 
 set(QML_FILES
-    FrostBackdrop GlassPanel Icon IconButton LabelButton LibraryView Main
-    PhotoViewer ResizeHandles RoundedImage Theme WindowActions)
+    DockButton FrostBackdrop GlassPanel Icon IconButton LabelButton LibraryView Main
+    PhotoViewer Popover ResizeHandles RoundedImage SearchPill SegmentedSlider SideMenu
+    Spring Theme VSwitch WindowActions)
 list(TRANSFORM QML_FILES PREPEND qml/)
 list(TRANSFORM QML_FILES APPEND .qml)
 foreach(file IN LISTS QML_FILES)

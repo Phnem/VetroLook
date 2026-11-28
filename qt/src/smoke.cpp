@@ -210,7 +210,10 @@ private:
         if (!current)
             return false;
         const QRectF rect = sceneRect(current);
-        return rect.top() >= 175 && rect.top() + 168 <= window_->height() + 1;
+        // Between the top controls and the dock.
+        const int top = library_->property("topInset").toInt();
+        const int bottom = library_->property("bottomInset").toInt();
+        return rect.top() >= top - 1 && rect.top() + 168 <= window_->height() - bottom + 1;
     }
 
     void galleryKeyboard()
@@ -405,7 +408,7 @@ private:
     }
     QColor headerGapColor(const QImage &image) const
     {
-        // Between the title panel and the window buttons.
+        // In the empty top band between the menu button and the window buttons.
         const qreal ratio = window_->devicePixelRatio();
         return image.pixelColor(int((window_->width() - 260) * ratio), int(40 * ratio));
     }
@@ -413,12 +416,12 @@ private:
     void themes()
     {
         const QImage dark = grab("library-dark");
-        check(close(headerGapColor(dark), QColor("#12100c")),
-              "dark background is #12100c (got " + headerGapColor(dark).name() + ")");
+        check(close(headerGapColor(dark), QColor("#0e0d0b")),
+              "dark background is #0e0d0b (got " + headerGapColor(dark).name() + ")");
         key(Qt::Key_T, Qt::ControlModifier);
         const QImage light = grab("library-light");
-        check(close(headerGapColor(light), QColor("#f5eacc")),
-              "light background is #f5eacc (got " + headerGapColor(light).name() + ")");
+        check(close(headerGapColor(light), QColor("#f3ecdc")),
+              "light background is #f3ecdc (got " + headerGapColor(light).name() + ")");
         key(Qt::Key_Return);
         check(ready("demo-00001"), "the viewer opens in the light theme");
         checkFilmstrip("after reopening");
@@ -469,14 +472,13 @@ private:
 
     void resizing()
     {
-        const QStringList libraryPanels{"brandPanel", "windowActions", "modesPanel", "searchPanel",
-                                        "scopePanel", "toolsPanel"};
+        const QStringList libraryPanels{"menuButton", "windowActions", "libraryDock"};
         const QStringList viewerPanels{"backPanel", "windowActions", "previousPanel", "nextPanel",
                                        "zoomPanel", "actionDock", "editPanel", "filmstrip"};
         for (const QSize size : {QSize(800, 560), QSize(1500, 940)}) {
             const QString label = QStringLiteral("%1x%2").arg(size.width()).arg(size.height());
             check(resizeTo(size.width(), size.height()), "resize to " + label);
-            const int expected = (size.width() - 48 + 20) / 200;
+            const int expected = (size.width() - 48 + 16) / 200;
             check(columns() == expected, QStringLiteral("%1 columns at %2").arg(expected).arg(label));
             check(delegatesBounded(), "delegates stay bounded at " + label);
             checkLayout(library_, libraryPanels, "library chrome fits at " + label);

@@ -1,36 +1,60 @@
 pragma Singleton
 import QtQuick
 
-// Tokyo Glass tokens, copied from the 2.4.1 palette (src/theme.cpp) and sampled
-// backgrounds of docs/assets. Change them here only.
+// Vetro Look 3 tokens. Solid surfaces and solid accents: a selected control is
+// filled with the accent and carries white type, nothing is a pale wash of it.
+// Hues come from the 2.4.1 Tokyo palette (src/theme.cpp). Change them here only.
 QtObject {
     id: theme
     property bool light: false
+    // The interface follows the system language; Russian or English, as in 2.4.1.
+    property bool russian: Qt.uiLanguage.length > 0 ? Qt.uiLanguage.startsWith("ru")
+                                                     : Qt.locale().name.startsWith("ru")
+
+    function tr(english: string, russianText: string): string {
+        return russian ? russianText : english
+    }
 
     function ink(alpha: real): color {
-        return light ? Qt.rgba(.075, .065, .055, alpha) : Qt.rgba(.99, .93, .81, alpha)
+        return light ? Qt.rgba(.075, .065, .055, alpha) : Qt.rgba(.99, .95, .88, alpha)
     }
     function shade(alpha: real): color {
         return light ? Qt.rgba(0, 0, 0, alpha) : Qt.rgba(1, 1, 1, alpha)
     }
 
-    readonly property color window: light ? "#f5eacc" : "#12100c"
+    readonly property color window: light ? "#f3ecdc" : "#0e0d0b"
     readonly property color backdrop: light ? "#d8d2c2" : "#0b0a08"
     readonly property color text: ink(1)
-    readonly property color dim: ink(.76)
-    readonly property color faint: ink(light ? .60 : .58)
-    readonly property color accent: light ? Qt.rgba(.84, .075, .055, 1) : Qt.rgba(1, .25, .18, 1)
-    readonly property color selected: Qt.rgba(accent.r, accent.g, accent.b, .18)
-    readonly property color glass: light ? Qt.rgba(.99, .95, .86, .36) : Qt.rgba(.16, .14, .115, .28)
-    readonly property color glassEdge: light ? Qt.rgba(1, 1, 1, .8) : Qt.rgba(1, 1, 1, .13)
-    readonly property color glassLift: light ? Qt.rgba(1, 1, 1, .34) : Qt.rgba(1, 1, 1, .055)
-    // Used when the scene graph cannot blur: denser, never washed out.
-    readonly property color glassFallback: light ? "#f3ead2" : "#26231d"
-    readonly property color card: Qt.rgba(1, 1, 1, light ? .10 : .075)
-    readonly property color hover: shade(light ? .055 : .10)
-    readonly property color press: shade(light ? .10 : .17)
-    readonly property color track: shade(light ? .13 : .17)
+    readonly property color dim: ink(.72)
+    readonly property color faint: ink(.46)
+    readonly property color accent: light ? "#e2361a" : "#ff4f24"
+    readonly property color accentPressed: light ? "#c22c13" : "#e8431b"
+    readonly property color accentInk: "#ffffff"
+    // A selected segment, chip or row: the accent itself, never a tint of it.
+    readonly property color selected: accent
+    // Docks and panels: dense, close to opaque, so content under them never
+    // reads through as a milky wash.
+    readonly property color glass: light ? Qt.rgba(.985, .965, .925, .90) : Qt.rgba(.085, .08, .072, .88)
+    readonly property color glassEdge: light ? Qt.rgba(0, 0, 0, .10) : Qt.rgba(1, 1, 1, .09)
+    readonly property color glassLift: light ? Qt.rgba(1, 1, 1, .55) : Qt.rgba(1, 1, 1, .035)
+    readonly property color glassFallback: light ? "#f7f1e4" : "#161512"
+    readonly property color dock: light ? "#fbf7ee" : "#161513"
+    // Wells inside a dock: the search field, round buttons, chips at rest.
+    readonly property color field: light ? "#ebe3d1" : "#24221e"
+    readonly property color fieldHover: light ? "#e2d8c3" : "#2d2a25"
+    readonly property color card: light ? "#e8e0cd" : "#1b1a17"
+    readonly property color hover: shade(light ? .06 : .08)
+    readonly property color press: shade(light ? .11 : .14)
+    readonly property color track: light ? "#d9d0bd" : "#3a3731"
     readonly property color thumb: light ? accent : ink(1)
+    readonly property color separator: shade(light ? .10 : .08)
+
+    // Vetro Collection MotionTokens, (stiffness, damping ratio) at unit mass.
+    readonly property var menuPop: ({ stiffness: 503.6, damping: .72 })
+    readonly property var dismiss: ({ stiffness: 700, damping: 1 })
+    readonly property var islandWidth: ({ stiffness: 380, damping: .616 })
+    readonly property var inputCaret: ({ stiffness: 700, damping: .605 })
+    readonly property var inputMorph: ({ stiffness: 300, damping: .577 })
 
     function firstFont(candidates: var): string {
         const installed = Qt.fontFamilies()

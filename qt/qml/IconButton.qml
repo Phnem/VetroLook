@@ -23,7 +23,7 @@ Button {
         Icon {
             anchors.centerIn: parent
             name: button.glyph
-            color: button.selected ? Theme.accent : button.hovered ? Theme.text : button.ink
+            color: button.selected ? Theme.accentInk : button.hovered ? Theme.text : button.ink
             opacity: button.enabled ? 1 : .38
         }
     }
@@ -33,7 +33,7 @@ Button {
             anchors.fill: parent
             anchors.margins: 3
             radius: height / 2
-            color: button.down ? Theme.press : button.hovered ? Theme.hover : "transparent"
+            color: button.selected ? Theme.accent : button.down ? Theme.press : button.hovered ? Theme.hover : "transparent"
             border.width: button.visualFocus ? 1.5 : 0
             border.color: Theme.text
         }

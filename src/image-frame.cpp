@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstring>
 #include <iterator>
+#include <thread>
+#include <vector>
 
 // Keep the row-wise paths and cache-friendly transpose for large previews.
 std::shared_ptr<Image> OrientPixels(const std::shared_ptr<Image>& src,unsigned o){
@@ -53,19 +55,53 @@ std::shared_ptr<Image> Downsample(const std::shared_ptr<Image>& src,unsigned edg
  out->sourceW=src->SourceW();out->sourceH=src->SourceH();
  out->tier=(out->w<out->sourceW||out->h<out->sourceH)?TierScreenRes:src->tier;
  out->pixels.resize(size_t(out->w)*out->h*4);
- for(unsigned y=0;y<out->h;y++)for(unsigned x=0;x<out->w;x++){
-  uint64_t sum[4]={0,0,0,0};uint64_t n=0;
-  unsigned x0=unsigned(uint64_t(x)*src->w/out->w),x1=unsigned(uint64_t(x+1)*src->w/out->w);
-  unsigned y0=unsigned(uint64_t(y)*src->h/out->h),y1=unsigned(uint64_t(y+1)*src->h/out->h);
-  if(x1<=x0)x1=x0+1;if(y1<=y0)y1=y0+1;
-  for(unsigned sy=y0;sy<y1;sy++)for(unsigned sx=x0;sx<x1;sx++){
-   const uint8_t* p=&src->pixels[((size_t)sy*src->w+sx)*4];
-   for(int c=0;c<4;c++)sum[c]+=p[c];
-   n++;
-  }
-  uint8_t* d=&out->pixels[((size_t)y*out->w+x)*4];
-  for(int c=0;c<4;c++)d[c]=n?uint8_t(sum[c]/n):0;
+ const unsigned sw=src->w,sh=src->h,ow=out->w,oh=out->h;
+ // Each output pixel is the mean of an integer box [x0,x1) x [y0,y1). The
+ // boxes are computed once per column, rows are summed into one accumulator
+ // line, and bands of output rows run in parallel. The result is identical to
+ // a direct per-pixel box mean.
+ std::vector<unsigned> left(ow),right(ow);
+ for(unsigned x=0;x<ow;x++){
+  left[x]=unsigned(uint64_t(x)*sw/ow);right[x]=unsigned(uint64_t(x+1)*sw/ow);
+  if(right[x]<=left[x])right[x]=left[x]+1;
  }
+ const uint8_t* in=src->pixels.data();uint8_t* dst=out->pixels.data();
+ // 32-bit sums hold boxes up to 16 million pixels; only absurd reductions need 64.
+ auto band=[&]<typename Sum>(Sum,unsigned yBegin,unsigned yEnd){
+  std::vector<Sum> acc(size_t(ow)*4);
+  for(unsigned y=yBegin;y<yEnd;y++){
+   unsigned y0=unsigned(uint64_t(y)*sh/oh),y1=unsigned(uint64_t(y+1)*sh/oh);
+   if(y1<=y0)y1=y0+1;
+   std::fill(acc.begin(),acc.end(),0u);
+   for(unsigned sy=y0;sy<y1;sy++){
+    const uint8_t* row=in+size_t(sy)*sw*4;Sum* a=acc.data();
+    for(unsigned x=0;x<ow;x++,a+=4){
+     Sum s0=0,s1=0,s2=0,s3=0;
+     const uint8_t* p=row+size_t(left[x])*4;const uint8_t* end=row+size_t(right[x])*4;
+     for(;p<end;p+=4){s0+=p[0];s1+=p[1];s2+=p[2];s3+=p[3];}
+     a[0]+=s0;a[1]+=s1;a[2]+=s2;a[3]+=s3;
+    }
+   }
+   uint8_t* d=dst+size_t(y)*ow*4;const Sum* a=acc.data();
+   for(unsigned x=0;x<ow;x++,a+=4,d+=4){
+    const Sum n=Sum(right[x]-left[x])*Sum(y1-y0);
+    d[0]=uint8_t(a[0]/n);d[1]=uint8_t(a[1]/n);d[2]=uint8_t(a[2]/n);d[3]=uint8_t(a[3]/n);
+   }
+  }
+ };
+ // Threads pay off only for screen-sized work; thumbnails stay on the caller.
+ const uint64_t pixels=uint64_t(sw)*sh;
+ unsigned threads=(std::min)({8u,(std::max)(1u,std::thread::hardware_concurrency()),
+                              unsigned((std::max)(uint64_t(1),pixels/(uint64_t(1)<<20))),oh});
+ const bool wide=(uint64_t(sw)/ow+2)*(uint64_t(sh)/oh+2)>(uint64_t(1)<<24);
+ auto run=[&](unsigned yBegin,unsigned yEnd){
+  if(wide)band(uint64_t{},yBegin,yEnd);else band(uint32_t{},yBegin,yEnd);
+ };
+ std::vector<std::thread> pool;
+ for(unsigned t=1;t<threads;t++)pool.emplace_back(run,unsigned(uint64_t(oh)*t/threads),
+                                                  unsigned(uint64_t(oh)*(t+1)/threads));
+ run(0,unsigned(oh/threads));
+ for(auto& worker:pool)worker.join();
  return out;
 }
 

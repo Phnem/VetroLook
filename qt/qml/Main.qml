@@ -1,10 +1,12 @@
 import QtQuick
+import QtCore
 import VetroLook.Shell
 
 Window {
     id: window
     required property ViewerSession session
     required property GalleryModel gallery
+    required property FolderModel folders
     property bool startLight: false
     readonly property bool floating: visibility === Window.Windowed
     readonly property bool viewing: session.state !== ViewerSession.Closed
@@ -19,7 +21,49 @@ Window {
     flags: Qt.Window | Qt.FramelessWindowHint
     color: "transparent"
 
-    Component.onCompleted: Theme.light = startLight
+    Component.onCompleted: {
+        if (startLight)
+            Theme.light = true
+        else if (prefs.theme.length > 0)
+            Theme.light = prefs.theme === "light"
+        if (prefs.language.length > 0)
+            Theme.russian = prefs.language === "ru"
+        if (realLibrary) {
+            gallery.sortField = prefs.sortField
+            gallery.sortDescending = prefs.sortDescending
+            gallery.hiddenClasses = prefs.hiddenClasses
+        }
+        prefsReady = true
+    }
+
+    // Choices that should survive a restart; the demo gallery keeps none.
+    property bool prefsReady: false
+    readonly property bool realLibrary: gallery.rootFolder.length > 0
+    Settings {
+        id: prefs
+        location: StandardPaths.writableLocation(StandardPaths.AppConfigLocation) + "/vetrolook.ini"
+        category: "Library"
+        property string theme: ""
+        property string language: ""
+        property int sortField: 1
+        property bool sortDescending: true
+        property int hiddenClasses: 0
+    }
+    Connections {
+        target: Theme
+        enabled: window.prefsReady
+        function onLightChanged() { prefs.theme = Theme.light ? "light" : "dark" }
+        function onRussianChanged() { prefs.language = Theme.russian ? "ru" : "en" }
+    }
+    Connections {
+        target: window.gallery
+        enabled: window.prefsReady && window.realLibrary
+        function onOrderChanged() {
+            prefs.sortField = window.gallery.sortField
+            prefs.sortDescending = window.gallery.sortDescending
+        }
+        function onFiltersChanged() { prefs.hiddenClasses = window.gallery.hiddenClasses }
+    }
     onViewingChanged: {
         if (!viewing)
             library.restoreFocus()
@@ -65,6 +109,7 @@ Window {
             window: window
             session: window.session
             gallery: window.gallery
+            folders: window.folders
         }
 
         PhotoViewer {

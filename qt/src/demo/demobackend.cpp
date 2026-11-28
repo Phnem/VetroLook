@@ -117,10 +117,18 @@ AssetInfo DemoBackend::assetAt(int index) const
     if (index < 0 || index >= count_)
         return {};
     const QString number = QStringLiteral("%1").arg(index + 1, 5, 10, QLatin1Char('0'));
-    return {idPrefix + number,
-            (isDamaged(index) ? QStringLiteral("Damaged %1.jpg") : QStringLiteral("Landscape %1.jpg"))
-                .arg(number),
-            QUrl(QStringLiteral("image://demo/%1").arg(index))};
+    // Deterministic metadata, so sorting and filtering can be exercised offline.
+    AssetInfo asset;
+    asset.id = idPrefix + number;
+    asset.name = (isDamaged(index) ? QStringLiteral("Damaged %1.jpg") : QStringLiteral("Landscape %1.jpg"))
+                     .arg(number);
+    asset.thumbnail = QUrl(QStringLiteral("image://demo/%1").arg(index));
+    asset.folder = QStringLiteral("/Demo/Album %1").arg(index / 500 + 1, 3, 10, QLatin1Char('0'));
+    asset.extension = QStringLiteral("jpg");
+    asset.size = 200000 + qint64((index * 7919) % 9000) * 1000;
+    // One photo every 37 minutes back from 1 Nov 2026.
+    asset.modified = 1793491200000LL - qint64(index) * 37 * 60 * 1000;
+    return asset;
 }
 
 int DemoBackend::indexOf(const QString &id) const

@@ -2,7 +2,11 @@
 #include "media-file.h"
 #include "media.h"
 #include <windows.h>
+#include <shlwapi.h>
 #include <algorithm>
+#ifdef _MSC_VER
+#pragma comment(lib,"shlwapi.lib")
+#endif
 #include <cwctype>
 #include <memory>
 
@@ -38,6 +42,12 @@ std::vector<uint8_t> ReadMediaFile(const std::filesystem::path& path,std::size_t
   at+=count;
  }
  return bytes;
+}
+
+bool NaturalNameLess(const std::wstring& a,const std::wstring& b){
+ // The order Vetro Look 2.4.1 and Explorer show for the same folder.
+ int order=StrCmpLogicalW(a.c_str(),b.c_str());
+ return order!=0?order<0:a<b;
 }
 
 std::wstring MediaSignature(const std::wstring& path){

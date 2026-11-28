@@ -12,6 +12,9 @@ struct ImageOpenResult{
  ImageOpenError error=ImageOpenError::None;
 };
 
+// True for the file types the portable decoders open, judged by extension.
+bool PreviewExtension(const std::filesystem::path& path);
+
 // An initial catalog for folders of images handled by the portable decoders.
 std::vector<std::filesystem::path> ListImageFiles(const std::filesystem::path& folder,std::error_code& error);
 

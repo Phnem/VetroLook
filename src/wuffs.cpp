@@ -1,6 +1,12 @@
 #include "image-codecs.h"
 #define WUFFS_IMPLEMENTATION
 #define WUFFS_CONFIG__STATIC_FUNCTIONS
+// MSVC has no per-function target attribute, so Wuffs compiles its SSE4.2/AVX2
+// paths only when asked. They are still chosen by CPUID at run time; without
+// this the PNG decoder runs scalar and is about 1.7x slower.
+#if defined(_MSC_VER) && defined(_M_X64) && !defined(__clang__)
+#define WUFFS_CONFIG__ENABLE_MSVC_CPU_ARCH__X86_64_V3
+#endif
 #define WUFFS_CONFIG__MODULES
 #define WUFFS_CONFIG__MODULE__AUX__BASE
 #define WUFFS_CONFIG__MODULE__AUX__IMAGE
