@@ -298,7 +298,11 @@ private:
         press(Qt::Key_Return);  // No wait: the decode must still be pending.
         check(session_.state() == ViewerSession::Loading, "Enter opens and reports loading");
         check(ready("demo-00002"), "the frame arrives");
-        check(viewer_->isVisible() && !library_->isVisible(), "the viewer replaces the library");
+        auto *morph = item("photoMorph");
+        const bool opening = morph && waitFor([&] { return morph->property("showFrame").toBool(); });
+        check(opening, "opening animates the photo from its tile");
+        check(waitFor([&] { return viewer_->isVisible() && !library_->isVisible(); }),
+              "the viewer replaces the library after the transition");
         check(session_.frameSize() == QSize(2400, 1600), "the frame has the decoded size");
         checkFilmstrip("after opening");
         key(Qt::Key_End);  // The very last item is one of the damaged ones.
@@ -338,7 +342,9 @@ private:
         }
 
         key(Qt::Key_Escape);
-        check(session_.state() == ViewerSession::Closed, "Escape closes the viewer");
+        const bool closing = morph && waitFor([&] { return morph->property("phase").toString() == "closing"; });
+        check(closing && morph->property("showFrame").toBool(), "closing returns the photo to its current tile");
+        check(waitFor([&] { return session_.state() == ViewerSession::Closed; }), "Escape closes the viewer");
         check(waitFor([this] { return grid_->hasActiveFocus(); }), "focus returns to the grid");
         check(gridIndex() == 2, "the grid selects the photo that was open");
     }
@@ -479,6 +485,7 @@ private:
         checkFilmstrip("after reopening");
         grab("viewer-light");
         key(Qt::Key_Escape);
+        waitFor([this] { return grid_->hasActiveFocus(); });
         key(Qt::Key_T, Qt::ControlModifier);
         key(Qt::Key_Return);
         check(ready("demo-00001"), "the viewer opens in the dark theme");

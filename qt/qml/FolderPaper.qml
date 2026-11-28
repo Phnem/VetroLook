@@ -32,6 +32,7 @@ Item {
     }
 
     RoundedImage {
+        id: preview
         anchors.fill: parent
         radius: paper.radius
         source: paper.thumbnail
@@ -52,7 +53,7 @@ Item {
     Icon {
         anchors.centerIn: parent
         name: "play"
-        visible: paper.thumbnail.toString().length === 0
+        visible: preview.missingVideoCover
     }
 
     Rectangle {

@@ -1,7 +1,7 @@
 # Configure this directory directly for the Qt Quick shell. A complete
 # integration checkout also offers a backend for real photos.
 cmake_minimum_required(VERSION 3.25)
-project(VetroLookQtShell VERSION 3.0.0 LANGUAGES CXX)
+project(VetroLookQtShell VERSION 3.0.1 LANGUAGES CXX)
 
 find_package(Qt6 6.12.0 EXACT REQUIRED
     COMPONENTS Core Gui Qml Quick QuickControls2 ShaderTools Test)
@@ -111,7 +111,7 @@ endif()
 
 set(QML_FILES
     DockButton FolderCard FolderMorph FolderPaper FrostBackdrop GlassPanel Icon IconButton LabelButton LibraryView Main
-    PhotoViewer Popover ResizeHandles RoundedImage SearchPill SegmentedSlider SideMenu
+    PhotoMorph PhotoViewer Popover ResizeHandles RoundedImage SearchPill SegmentedSlider SideMenu
     Spring Theme VSwitch WindowActions)
 list(TRANSFORM QML_FILES PREPEND qml/)
 list(TRANSFORM QML_FILES APPEND .qml)

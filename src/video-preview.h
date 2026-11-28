@@ -3,8 +3,11 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
+
+struct Image;
 
 namespace vetro {
 
@@ -27,6 +30,8 @@ public:
     using ResolveGl = void *(*)(void *, const char *);
 
     static std::shared_ptr<VideoPreview> create(const std::filesystem::path &directory, std::string &error);
+    static std::shared_ptr<Image> cover(const std::filesystem::path &directory, const std::filesystem::path &path,
+                                        unsigned edge, const std::function<bool()> &cancelled);
     ~VideoPreview();
     bool open(const std::string &utf8Path);
     void setPaused(bool paused);
@@ -45,6 +50,8 @@ public:
 
 private:
     struct Data;
+    static std::shared_ptr<VideoPreview> createPlayer(const std::filesystem::path &directory, std::string &error,
+                                                       bool cover);
     explicit VideoPreview(std::unique_ptr<Data>);
     std::unique_ptr<Data> data_;
 };

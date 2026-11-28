@@ -4,7 +4,11 @@
 #include "media.h"
 #include "smartclassifier.h"
 #include "thumbcache.h"
+#ifdef VETRO_QT_HAS_VIDEO
+#include "video-preview.h"
+#endif
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -209,8 +213,10 @@ namespace {
 // the engine and written back. Runs on the provider's pool.
 class ThumbnailResponse final : public QQuickImageResponse, public QRunnable {
 public:
-    ThumbnailResponse(std::filesystem::path path, qint64 size, qint64 modified, int edge)
-        : path_(std::move(path)), size_(size), modified_(modified), edge_(edge)
+    ThumbnailResponse(std::filesystem::path path, qint64 size, qint64 modified, int edge,
+                      std::filesystem::path videoDirectory)
+        : path_(std::move(path)), videoDirectory_(std::move(videoDirectory)),
+          size_(size), modified_(modified), edge_(edge)
     {
         setAutoDelete(false);
     }
@@ -221,10 +227,17 @@ public:
             const ThumbKey key{path_, size_, modified_, edge_};
             image_ = ThumbCache::instance().load(key);
             if (image_.isNull() && !cancelled_.load()) {
-                const auto result = OpenImagePreview(path_, unsigned(edge_), [this] { return cancelled_.load(); });
-                if (result.frame) {
-                    const bool alpha = result.frame->hasAlpha;
-                    image_ = toImage(result.frame).copy();
+                const auto cancelled = [this] { return cancelled_.load(); };
+                std::shared_ptr<Image> frame;
+                if (videoDirectory_.empty())
+                    frame = OpenImagePreview(path_, unsigned(edge_), cancelled).frame;
+#ifdef VETRO_QT_HAS_VIDEO
+                else
+                    frame = VideoPreview::cover(videoDirectory_, path_, unsigned(edge_), cancelled);
+#endif
+                if (frame && !cancelled()) {
+                    const bool alpha = frame->hasAlpha;
+                    image_ = toImage(std::move(frame));
                     ThumbCache::instance().store(key, image_, alpha);
                 }
             }
@@ -246,6 +259,7 @@ public:
 
 private:
     std::filesystem::path path_;
+    std::filesystem::path videoDirectory_;
     qint64 size_, modified_;
     int edge_;
     QImage image_;
@@ -262,23 +276,34 @@ public:
         pool_.setMaxThreadCount(std::max(2, QThread::idealThreadCount() - 1));
         pool_.setThreadPriority(QThread::LowPriority);
         pool_.setExpiryTimeout(4000);
+        videoPool_.setMaxThreadCount(2);
+        videoPool_.setThreadPriority(QThread::LowPriority);
+        videoPool_.setExpiryTimeout(4000);
     }
-    ~Thumbnails() override { pool_.waitForDone(); }
+    ~Thumbnails() override
+    {
+        pool_.waitForDone();
+        videoPool_.waitForDone();
+    }
 
     QQuickImageResponse *requestImageResponse(const QString &id, const QSize &requested) override
     {
+        constexpr QLatin1StringView videoPrefix("video/");
+        const bool video = id.startsWith(videoPrefix);
         PathIndex::Entry entry;
-        if (!paths_->find(id, entry))
-            entry = {};
-        const int edge = std::clamp(std::max(requested.width(), requested.height()), 256, 512);
-        auto *response = new ThumbnailResponse(entry.path, entry.size, entry.modified, edge);
-        pool_.start(response);
+        paths_->find(video ? id.mid(videoPrefix.size()) : id, entry);
+        const int edge = video ? 384 : std::clamp(std::max(requested.width(), requested.height()), 256, 512);
+        auto *response = new ThumbnailResponse(std::move(entry.path), entry.size, entry.modified, edge,
+                                               video ? videoDirectory_ : std::filesystem::path{});
+        (video ? videoPool_ : pool_).start(response);
         return response;
     }
 
 private:
     std::shared_ptr<const PathIndex> paths_;
     QThreadPool pool_;
+    QThreadPool videoPool_;
+    const std::filesystem::path videoDirectory_{QCoreApplication::applicationDirPath().toStdU16String()};
 };
 
 // Frames decoded for the viewer, keyed by catalog row. Only the GUI thread
@@ -471,10 +496,15 @@ void EngineBackend::appendAssets(std::vector<ScanEntry> entries)
         AssetInfo asset;
         asset.id = id;
         asset.name = toQString(entry.path.filename().native());
-        if (videoFile(entry.path))
+        const bool photo = !videoFile(entry.path);
+        if (!photo) {
             asset.videoPath = toQString(entry.path.native());
-        else
+#ifdef VETRO_QT_HAS_VIDEO
+            asset.thumbnail = QUrl(QStringLiteral("image://vetro-engine/video/") + id);
+#endif
+        } else {
             asset.thumbnail = QUrl(QStringLiteral("image://vetro-engine/") + id);
+        }
         asset.folder = folderOf(entry.path);
         asset.extension = toQString(entry.path.extension().native()).mid(1).toLower();
         if (asset.extension == QLatin1String("jpeg") || asset.extension == QLatin1String("jfif"))
@@ -484,8 +514,7 @@ void EngineBackend::appendAssets(std::vector<ScanEntry> entries)
         c.rows.insert(id, row);
         c.assets.push_back(asset);
         c.paths.push_back(entry.path);
-        const bool photo = asset.videoPath.isEmpty();
-        if (photo)
+        if (!asset.thumbnail.isEmpty())
             paths_->insert(id, {entry.path, entry.size, entry.modified});
         const SmartClass known = photo ? smart_->cached(entry.path, entry.size, entry.modified) : SmartClass::Unknown;
         classes_.push_back(qint8(known));

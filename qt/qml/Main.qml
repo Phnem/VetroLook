@@ -70,7 +70,7 @@ Window {
     }
     onViewingChanged: {
         if (!viewing)
-            library.restoreFocus()
+            Qt.callLater(libraryView.restoreFocus)
     }
 
     Shortcut {
@@ -103,7 +103,7 @@ Window {
         target: window.session
         function onSelectionChanged() {
             if (window.session.currentId.length > 0)
-                library.remember(window.session.currentId)
+                libraryView.remember(window.session.currentId)
         }
     }
 
@@ -119,24 +119,39 @@ Window {
         }
 
         LibraryView {
-            id: library
+            id: libraryView
             objectName: "library"
             anchors.fill: parent
-            visible: !window.viewing
+            visible: !window.viewing || photoMorph.active
+            enabled: !window.viewing
             window: window
             session: window.session
             gallery: window.gallery
             folders: window.folders
+            liftedPhotoId: photoMorph.showFrame ? photoMorph.assetId : ""
+            onPhotoRequested: id => photoMorph.open(id)
         }
 
         PhotoViewer {
-            id: viewer
+            id: photoViewer
             objectName: "viewer"
             anchors.fill: parent
             visible: window.viewing
+            opacity: photoMorph.active ? photoMorph.progress : 1
+            hidePhoto: photoMorph.showFrame
             window: window
             session: window.session
             gallery: window.gallery
+            onCloseRequested: photoMorph.close()
+        }
+
+        PhotoMorph {
+            id: photoMorph
+            objectName: "photoMorph"
+            anchors.fill: parent
+            session: window.session
+            library: libraryView
+            viewer: photoViewer
         }
 
         Rectangle {

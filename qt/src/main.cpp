@@ -221,7 +221,8 @@ int benchThumbnails(QQmlApplicationEngine &engine, vetro::EngineBackend &backend
     const auto cpuBefore = processCpuMs();
     timer.start();
     for (int i = 0; i < total; ++i) {
-        responses.emplace_back(provider->requestImageResponse(backend.assetAt(i).id, QSize(edge, edge)));
+        const auto thumbnail = backend.assetAt(i).thumbnail;
+        responses.emplace_back(provider->requestImageResponse(thumbnail.path().mid(1), QSize(edge, edge)));
         QObject::connect(responses.back().get(), &QQuickImageResponse::finished, &loop, [&] {
             if (++done == total)
                 loop.quit();
@@ -231,7 +232,7 @@ int benchThumbnails(QQmlApplicationEngine &engine, vetro::EngineBackend &backend
         loop.exec();
     const double wall = timer.nsecsElapsed() / 1e6;
     const double cpu = processCpuMs() - cpuBefore;
-    std::printf("thumbnails %d, edge %d, wall %.0f ms, cpu %.0f ms, %.2f cores busy, %.1f ms per photo\n", total, edge,
+    std::printf("thumbnails %d, edge %d, wall %.0f ms, cpu %.0f ms, %.2f cores busy, %.1f ms per asset\n", total, edge,
                 wall, cpu, cpu / wall, wall / std::max(1, total));
     std::fflush(stdout);
     return 0;
@@ -304,7 +305,7 @@ int main(int argc, char *argv[])
     // Caches and Smart Gallery decisions live in %LOCALAPPDATA%\VetroLook, as in 2.4.1.
     QCoreApplication::setOrganizationName(QString());
     QCoreApplication::setApplicationName(QStringLiteral("VetroLook"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("3.0.0-alpha.2"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("3.0.1-alpha"));
     QGuiApplication::setApplicationDisplayName(QStringLiteral("Vetro Look"));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 

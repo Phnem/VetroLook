@@ -14,6 +14,8 @@ FocusScope {
     property int turns: 0  // Quarter turns, clockwise.
     property point pan: Qt.point(0, 0)
     property bool chromeShown: true
+    property bool hidePhoto: false
+    signal closeRequested()
 
     readonly property bool video: session.videoPath.length > 0
     readonly property var player: videoLoader.item
@@ -30,6 +32,7 @@ FocusScope {
     readonly property real minZoom: Math.min(1, .1 / fitScale)
     readonly property real maxZoom: Math.max(1, 16 / fitScale)
     readonly property bool wide: width >= 1100
+    readonly property rect photoBounds: Qt.rect(photoFrame.x, photoFrame.y, photoFrame.width, photoFrame.height)
 
     component AccentSlider: Slider {
         id: slider
@@ -135,7 +138,7 @@ FocusScope {
         case Qt.Key_Minus: zoomTo(zoom / 1.35); break
         case Qt.Key_R: rotate(event.modifiers & Qt.ShiftModifier ? -1 : 1); break
         case Qt.Key_Escape:
-        case Qt.Key_Backspace: session.close(); break
+        case Qt.Key_Backspace: closeRequested(); break
         case Qt.Key_Tab:
         case Qt.Key_Backtab:
             showChrome()
@@ -205,8 +208,10 @@ FocusScope {
             asynchronous: true
         }
         FrameView {
+            id: photoFrame
             objectName: "frameView"
             visible: viewer.ready
+            opacity: viewer.hidePhoto ? 0 : 1
             image: viewer.session.frame
             width: viewer.natural.width * viewer.pixelScale
             height: viewer.natural.height * viewer.pixelScale
@@ -317,7 +322,7 @@ FocusScope {
                 anchors.centerIn: parent
                 text: qsTr("Back")
                 glyph: "back"
-                onClicked: viewer.session.close()
+                onClicked: viewer.closeRequested()
             }
         }
 
@@ -540,6 +545,7 @@ FocusScope {
                     Accessible.name: name
 
                     RoundedImage {
+                        id: preview
                         anchors.fill: parent
                         radius: 8
                         source: slide.thumbnail
@@ -548,7 +554,7 @@ FocusScope {
                     Icon {
                         anchors.centerIn: parent
                         name: "play"
-                        visible: slide.thumbnail.toString().length === 0
+                        visible: preview.missingVideoCover
                     }
                     Rectangle {
                         anchors.fill: parent
@@ -628,7 +634,7 @@ FocusScope {
             LabelButton {
                 width: 120
                 text: qsTr("Back")
-                onClicked: viewer.session.close()
+                onClicked: viewer.closeRequested()
             }
         }
     }

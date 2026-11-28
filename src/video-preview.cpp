@@ -1,5 +1,6 @@
 // Vetro Look, GPL-3.0-or-later.
 #include "video-preview.h"
+#include "image-frame.h"
 
 #include <mpv/client.h>
 #include <mpv/render_gl.h>
@@ -10,8 +11,10 @@
 #include <dlfcn.h>
 #endif
 
-#include <array>
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <thread>
 #include <utility>
 
 namespace vetro {
@@ -38,6 +41,8 @@ struct Api {
     decltype(&mpv_free) free = nullptr;
     decltype(&mpv_render_context_create) attach = nullptr;
     decltype(&mpv_render_context_set_update_callback) notify = nullptr;
+    decltype(&mpv_render_context_update) update = nullptr;
+    decltype(&mpv_render_context_get_info) renderInfo = nullptr;
     decltype(&mpv_render_context_render) render = nullptr;
     decltype(&mpv_render_context_free) detach = nullptr;
 
@@ -84,6 +89,7 @@ struct Api {
                bind(version, "mpv_client_api_version") && bind(string, "mpv_get_property_string") &&
                bind(free, "mpv_free") && bind(attach, "mpv_render_context_create") &&
                bind(notify, "mpv_render_context_set_update_callback") &&
+               bind(update, "mpv_render_context_update") && bind(renderInfo, "mpv_render_context_get_info") &&
                bind(render, "mpv_render_context_render") && bind(detach, "mpv_render_context_free");
     }
 };
@@ -99,6 +105,8 @@ struct VideoPreview::Data {
 
     ~Data()
     {
+        if (renderer)
+            api.detach(renderer);
         if (player)
             api.destroy(player);
     }
@@ -118,6 +126,12 @@ VideoPreview::VideoPreview(std::unique_ptr<Data> data) : data_(std::move(data)) 
 VideoPreview::~VideoPreview() = default;
 
 std::shared_ptr<VideoPreview> VideoPreview::create(const std::filesystem::path &directory, std::string &error)
+{
+    return createPlayer(directory, error, false);
+}
+
+std::shared_ptr<VideoPreview> VideoPreview::createPlayer(const std::filesystem::path &directory,
+                                                         std::string &error, bool cover)
 {
     auto data = std::make_unique<Data>(directory);
     if (!data->api.load()) {
@@ -147,12 +161,71 @@ std::shared_ptr<VideoPreview> VideoPreview::create(const std::filesystem::path &
     };
     for (const auto &option : options)
         data->api.option(data->player, option[0], option[1]);
+    if (cover) {
+        const char *coverOptions[][2] = {
+            {"pause", "yes"}, {"aid", "no"}, {"sid", "no"}, {"hwdec", "no"},
+            {"audio-file-auto", "no"}, {"sub-auto", "no"}, {"autoload-files", "no"},
+            {"vd-lavc-threads", "2"},
+        };
+        for (const auto &option : coverOptions)
+            data->api.option(data->player, option[0], option[1]);
+    }
     const int result = data->api.initialize(data->player);
     if (result < 0) {
         error = data->api.error(result);
         return {};
     }
     return std::shared_ptr<VideoPreview>(new VideoPreview(std::move(data)));
+}
+
+std::shared_ptr<Image> VideoPreview::cover(const std::filesystem::path &directory, const std::filesystem::path &path,
+                                          unsigned edge, const std::function<bool()> &cancelled)
+{
+    using namespace std::chrono_literals;
+    std::error_code fileError;
+    if (!edge || cancelled() || !std::filesystem::is_regular_file(path, fileError))
+        return {};
+    std::string error;
+    auto player = createPlayer(directory, error, true);
+    const auto utf8 = path.u8string();
+    if (!player || !player->attachSoftware() || !player->open(std::string(utf8.begin(), utf8.end())))
+        return {};
+
+    auto &d = *player->data_;
+    const auto deadline = std::chrono::steady_clock::now() + 2500ms;
+    while (!cancelled() && std::chrono::steady_clock::now() < deadline) {
+        const auto state = player->poll();
+        if (!state.error.empty())
+            return {};
+        if (d.api.update(d.renderer) & MPV_RENDER_UPDATE_FRAME) {
+            mpv_render_frame_info info{};
+            d.api.renderInfo(d.renderer, {MPV_RENDER_PARAM_NEXT_FRAME_INFO, &info});
+            if (info.flags & MPV_RENDER_FRAME_INFO_PRESENT) {
+                int64_t width = 0, height = 0;
+                d.api.get(d.player, "dwidth", MPV_FORMAT_INT64, &width);
+                d.api.get(d.player, "dheight", MPV_FORMAT_INT64, &height);
+                if (width > 0 && height > 0) {
+                    auto frame = std::make_shared<Image>();
+                    const auto longest = std::max(width, height);
+                    const auto scaled = std::min<int64_t>(edge, longest);
+                    frame->sourceW = unsigned(width);
+                    frame->sourceH = unsigned(height);
+                    frame->w = unsigned(std::max<int64_t>(1, width * scaled / longest));
+                    frame->h = unsigned(std::max<int64_t>(1, height * scaled / longest));
+                    frame->tier = TierThumbRes;
+                    frame->pixels.resize(size_t(frame->w) * frame->h * 4);
+                    if (player->renderSoftware(frame->pixels.data(), int(frame->w), int(frame->h), size_t(frame->w) * 4)
+                        && !(info.flags & MPV_RENDER_FRAME_INFO_REDRAW)) {
+                        for (size_t i = 3; i < frame->pixels.size(); i += 4)
+                            frame->pixels[i] = 255;
+                        return frame;
+                    }
+                }
+            }
+        }
+        std::this_thread::sleep_for(10ms);
+    }
+    return {};
 }
 
 bool VideoPreview::open(const std::string &path)

@@ -25,6 +25,26 @@ FocusScope {
     property bool sideOpen: false
     readonly property bool menuOpen: sideOpen
     property int liveDelegates: 0
+    property string liftedPhotoId: ""
+    signal photoRequested(string assetId)
+
+    function photoTile(id, relativeTo, reveal) {
+        const row = gallery.rowOf(id)
+        if (row < 0 || showFolders)
+            return Qt.rect(0, 0, 0, 0)
+        if (reveal) {
+            grid.currentIndex = row
+            grid.reveal()
+        }
+        grid.forceLayout()
+        const card = grid.itemAtIndex(row)
+        if (!card)
+            return Qt.rect(0, 0, 0, 0)
+        const point = card.mapToItem(relativeTo, 0, 0)
+        if (point.y + card.tileHeight <= 0 || point.y >= height)
+            return Qt.rect(0, 0, 0, 0)
+        return Qt.rect(point.x, point.y, card.tileWidth, card.tileHeight)
+    }
 
     function remember(id) {
         focusedId = id
@@ -170,7 +190,7 @@ FocusScope {
             }
             function openCurrent() {
                 if (currentIndex >= 0)
-                    library.session.openRow(currentIndex)
+                    library.photoRequested(library.gallery.idAt(currentIndex))
             }
 
             onCurrentIndexChanged: {
@@ -207,7 +227,7 @@ FocusScope {
                 height: grid.cellHeight
                 readonly property real tileWidth: tile.width
                 readonly property real tileHeight: tile.height
-                opacity: morph.hidesTarget(assetId) ? 0 : 1
+                opacity: morph.hidesTarget(assetId) || library.liftedPhotoId === assetId ? 0 : 1
                 Accessible.role: Accessible.ListItem
                 Accessible.name: name
                 Component.onCompleted: library.liveDelegates++
@@ -230,7 +250,7 @@ FocusScope {
                 Icon {
                     anchors.centerIn: tile
                     name: "play"
-                    visible: cell.thumbnail.toString().length === 0
+                    visible: tile.missingVideoCover
                 }
                 Rectangle {
                     width: tile.width
@@ -248,7 +268,7 @@ FocusScope {
                     onClicked: {
                         grid.forceActiveFocus()
                         grid.currentIndex = cell.index
-                        library.session.open(cell.assetId)
+                        library.photoRequested(cell.assetId)
                     }
                 }
             }

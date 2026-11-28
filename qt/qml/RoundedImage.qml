@@ -7,6 +7,9 @@ Item {
     property alias source: image.source
     property alias sourceSize: image.sourceSize
     readonly property int status: image.status
+    readonly property bool missingVideoCover: source.toString().length === 0
+        || (source.toString().startsWith("image://vetro-engine/video/")
+            && (status !== Image.Ready || Math.max(image.implicitWidth, image.implicitHeight) <= 1))
     readonly property bool shaded: GraphicsInfo.api !== GraphicsInfo.Software
 
     Image {
