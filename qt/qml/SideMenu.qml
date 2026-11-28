@@ -156,6 +156,17 @@ Item {
                 }
             }
 
+            LabelButton {
+                width: parent.width
+                glyph: "heart"
+                text: side.gallery.favouritesOnly ? Theme.tr("Show all photos", "Показать все фото")
+                                                    : Theme.tr("Favourites", "Избранное")
+                selected: side.gallery.favouritesOnly
+                onClicked: {
+                    side.gallery.favouritesOnly = !side.gallery.favouritesOnly
+                    side.closeRequested()
+                }
+            }
             Rectangle { width: parent.width; height: 1; color: Theme.separator }
 
             Row {

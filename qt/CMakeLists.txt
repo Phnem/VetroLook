@@ -110,8 +110,8 @@ if(VETRO_SHELL_WITH_ENGINE)
 endif()
 
 set(QML_FILES
-    DockButton FolderCard FolderMorph FolderPaper FrostBackdrop GlassPanel Icon IconButton LabelButton LibraryView Main
-    PhotoMorph PhotoViewer Popover ResizeHandles RoundedImage SearchPill SegmentedSlider SideMenu
+    DockButton FolderCard FolderMorph FolderPaper FrostBackdrop GlassHint GlassPanel Icon IconButton LabelButton LibraryView Main
+    PhotoEditor PhotoMorph PhotoViewer Popover ResizeHandles RoundedImage SearchPill SegmentedSlider SideMenu
     Spring Theme VSwitch WindowActions)
 list(TRANSFORM QML_FILES PREPEND qml/)
 list(TRANSFORM QML_FILES APPEND .qml)
@@ -125,7 +125,8 @@ qt_add_qml_module(VetroLookQtShell
     URI VetroLook.Shell
     VERSION 1.0
     QML_FILES ${QML_FILES}
-    SOURCES ${SESSION_SOURCES} src/frameview.cpp src/frameview.h src/videosurface.cpp src/videosurface.h
+    SOURCES ${SESSION_SOURCES} src/frameview.cpp src/frameview.h src/photoedits.cpp src/photoedits.h
+            src/videosurface.cpp src/videosurface.h src/windowmotion.cpp src/windowmotion.h
 )
 target_include_directories(VetroLookQtShell PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 

@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "photoedits.h"
+
+#include <QClipboard>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QImageReader>
+#include <QImageWriter>
+#include <QLineF>
+#include <QPainter>
+#include <QSaveFile>
+#include <algorithm>
+
+namespace vetro {
+namespace {
+
+QImage oriented(QImage image, int turns)
+{
+    return turns % 4 == 0 ? image : image.transformed(QTransform().rotate(turns * 90));
+}
+
+QImage readPhoto(const QImage &preview, const QString &path)
+{
+    if (path.isEmpty())
+        return preview;
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    return reader.read();
+}
+
+}  // namespace
+
+PhotoEdits::~PhotoEdits()
+{
+    worker_.waitForDone();
+}
+
+void PhotoEdits::begin(const QImage &preview, const QString &path, int turns)
+{
+    preview_ = preview;
+    path_ = path;
+    orientation_ = turns;
+    edits_.clear();
+    draft_ = oriented(preview_, orientation_);
+    emit changed();
+}
+
+void PhotoEdits::discard()
+{
+    begin({}, {}, 0);
+}
+
+QImage PhotoEdits::apply(QImage image, const Edit &edit)
+{
+    if (image.isNull())
+        return {};
+    if (edit.turns)
+        return oriented(std::move(image), edit.turns);
+    if (edit.crop.isValid()) {
+        const auto &r = edit.crop;
+        const QRectF pixels(r.x() * image.width(), r.y() * image.height(),
+                           r.width() * image.width(), r.height() * image.height());
+        return image.copy(pixels.toAlignedRect().intersected(image.rect()));
+    }
+
+    image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const qreal width = std::max<qreal>(1, edit.width * std::min(image.width(), image.height()));
+    painter.setPen(QPen(edit.color, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    QPolygonF pixels;
+    pixels.reserve(edit.points.size());
+    for (const auto &point : edit.points)
+        pixels.append(QPointF(point.x() * image.width(), point.y() * image.height()));
+    const QPointF start = pixels.first(), end = pixels.last();
+    const QRectF bounds = QRectF(start, end).normalized();
+    switch (edit.tool) {
+    case Pen:
+        painter.drawPolyline(pixels);
+        break;
+    case Arrow: {
+        const QLineF line(start, end);
+        if (line.length() < 1)
+            break;
+        const QPointF heading = (end - start) / line.length();
+        const QPointF normal(-heading.y(), heading.x());
+        const qreal head = std::min(line.length() / 2, width * 4);
+        painter.drawLine(line);
+        painter.drawPolyline(QPolygonF{end - heading * head + normal * (head * .55), end,
+                                       end - heading * head - normal * (head * .55)});
+        break;
+    }
+    case Rectangle: painter.drawRect(bounds); break;
+    case Ellipse: painter.drawEllipse(bounds); break;
+    }
+    painter.end();
+    return image;
+}
+
+void PhotoEdits::add(Edit edit)
+{
+    if (draft_.isNull())
+        return;
+    draft_ = apply(std::move(draft_), edit);
+    edits_.push_back(std::move(edit));
+    emit changed();
+}
+
+void PhotoEdits::rotate(int turns)
+{
+    Edit edit;
+    edit.turns = turns;
+    if (turns % 4)
+        add(std::move(edit));
+}
+
+void PhotoEdits::crop(const QRectF &area)
+{
+    Edit edit;
+    edit.crop = area.normalized().intersected(QRectF(0, 0, 1, 1));
+    if (edit.crop.width() * size().width() >= 2 && edit.crop.height() * size().height() >= 2)
+        add(std::move(edit));
+}
+
+void PhotoEdits::mark(Tool tool, const QVariantList &points, const QColor &color, qreal width)
+{
+    if (points.size() < 2)
+        return;
+    Edit edit;
+    edit.tool = tool;
+    edit.color = color;
+    edit.width = width;
+    edit.points.reserve(points.size());
+    for (const auto &point : points)
+        edit.points.append(point.toPointF());
+    add(std::move(edit));
+}
+
+void PhotoEdits::undo()
+{
+    if (!dirty())
+        return;
+    edits_.pop_back();
+    draft_ = oriented(preview_, orientation_);
+    for (const auto &edit : edits_)
+        draft_ = apply(std::move(draft_), edit);
+    emit changed();
+}
+
+void PhotoEdits::setBusy(bool busy)
+{
+    busy_ = busy;
+    emit busyChanged();
+}
+
+void PhotoEdits::copyText(const QString &text)
+{
+    QGuiApplication::clipboard()->setText(text);
+}
+
+void PhotoEdits::copyPhoto(const QImage &preview, const QString &path, int turns)
+{
+    if (busy_ || preview.isNull())
+        return;
+    setBusy(true);
+    worker_.start([this, preview, path, turns] {
+        auto image = readPhoto(preview, path);
+        image = oriented(image.isNull() ? preview : std::move(image), turns);
+        QMetaObject::invokeMethod(this, [this, image = std::move(image)] {
+            if (!image.isNull())
+                QGuiApplication::clipboard()->setImage(image);
+            setBusy(false);
+            emit copied(!image.isNull());
+        }, Qt::QueuedConnection);
+    });
+}
+
+void PhotoEdits::saveCopy(const QUrl &url)
+{
+    if (busy_ || !dirty() || !url.isLocalFile())
+        return;
+    const QString target = url.toLocalFile();
+    const QFileInfo destination(target);
+    const QString canonical = destination.canonicalFilePath();
+    const QString suffix = destination.suffix().toLower();
+    const bool jpeg = suffix == QLatin1String("jpg") || suffix == QLatin1String("jpeg");
+    if (!jpeg && suffix != QLatin1String("png")) {
+        emit saved(false);
+        return;
+    }
+    if (!path_.isEmpty() && !canonical.isEmpty() && canonical == QFileInfo(path_).canonicalFilePath()) {
+        emit saved(false);
+        return;
+    }
+    setBusy(true);
+    worker_.start([this, preview = preview_, path = path_, initial = orientation_, edits = edits_, target, jpeg] {
+        auto image = oriented(readPhoto(preview, path), initial);
+        for (const auto &edit : edits)
+            image = apply(std::move(image), edit);
+        QSaveFile output(target);
+        QImageWriter writer(&output, jpeg ? "jpeg" : "png");
+        writer.setQuality(95);
+        const bool success = !image.isNull() && output.open(QIODevice::WriteOnly)
+                          && writer.write(image) && output.commit();
+        QMetaObject::invokeMethod(this, [this, success] {
+            setBusy(false);
+            emit saved(success);
+        }, Qt::QueuedConnection);
+    });
+}
+
+}  // namespace vetro

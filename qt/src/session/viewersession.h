@@ -4,6 +4,7 @@
 #include <QImage>
 #include <QObject>
 #include <QSize>
+#include <QVariantMap>
 #include <QUrl>
 #include <qqmlintegration.h>
 
@@ -25,6 +26,8 @@ class ViewerSession final : public QObject {
     Q_PROPERTY(QString title READ title NOTIFY selectionChanged)
     Q_PROPERTY(QUrl thumbnail READ thumbnail NOTIFY selectionChanged)
     Q_PROPERTY(QString videoPath READ videoPath NOTIFY selectionChanged)
+    Q_PROPERTY(QString filePath READ filePath NOTIFY selectionChanged)
+    Q_PROPERTY(bool favourite READ favourite NOTIFY favouriteChanged)
     Q_PROPERTY(QImage frame READ frame NOTIFY frameChanged)
     Q_PROPERTY(QSize frameSize READ frameSize NOTIFY frameChanged)
 
@@ -42,6 +45,8 @@ public:
     QString title() const { return asset_.name; }
     QUrl thumbnail() const { return asset_.thumbnail; }
     QString videoPath() const { return asset_.videoPath; }
+    QString filePath() const { return asset_.filePath; }
+    bool favourite() const { return gallery_.isFavourite(currentId_); }
     QImage frame() const { return frame_; }
     QSize frameSize() const { return frame_.size(); }
 
@@ -50,11 +55,14 @@ public:
     Q_INVOKABLE void step(int offset);  // Neighbour in the gallery's order.
     Q_INVOKABLE void retry();
     Q_INVOKABLE void close();
+    Q_INVOKABLE void toggleFavourite() { gallery_.toggleFavourite(currentId_); }
+    Q_INVOKABLE QVariantMap details() const;
 
 signals:
     void stateChanged();
     void selectionChanged();
     void frameChanged();
+    void favouriteChanged();
 
 private:
     void request();

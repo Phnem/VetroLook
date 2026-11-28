@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gallerymodel.h"
+#include <QSettings>
 
 #include <QCollator>
 #include <QDateTime>
@@ -249,6 +250,41 @@ bool GalleryModel::filtersActive() const
     return !types_.isEmpty() || minimumSize_ > 0 || maximumSize_ >= 0 || hiddenClasses_ != 0;
 }
 
+void GalleryModel::setFavouritesFile(const QString &file)
+{
+    favouritesFile_ = file;
+    const QSettings settings(file, QSettings::IniFormat);
+    const auto saved = settings.value(QStringLiteral("Viewer/favourites")).toStringList();
+    favourites_ = QSet<QString>(saved.cbegin(), saved.cend());
+    emit favouritesChanged();
+}
+
+void GalleryModel::setFavouritesOnly(bool enabled)
+{
+    if (favouritesOnly_ == enabled)
+        return;
+    favouritesOnly_ = enabled;
+    refresh();
+    emit favouritesChanged();
+}
+
+void GalleryModel::toggleFavourite(const QString &id)
+{
+    if (id.isEmpty())
+        return;
+    if (!favourites_.remove(id))
+        favourites_.insert(id);
+    if (!favouritesFile_.isEmpty()) {
+        QSettings settings(favouritesFile_, QSettings::IniFormat);
+        auto ids = favourites_.values();
+        ids.sort();
+        settings.setValue(QStringLiteral("Viewer/favourites"), ids);
+    }
+    if (favouritesOnly_)
+        refresh();
+    emit favouritesChanged();
+}
+
 void GalleryModel::setFolder(const QString &folder)
 {
     if (folder == folder_)
@@ -301,6 +337,8 @@ bool GalleryModel::matchesSearch(const AssetInfo &asset, SmartClass smart) const
 
 bool GalleryModel::passes(const AssetInfo &asset, SmartClass smart) const
 {
+    if (favouritesOnly_ && !isFavourite(asset.id))
+        return false;
     if (!folder_.isEmpty()) {
         const bool searchingEverywhere = scope_ == Everywhere && !words_.isEmpty();
         if (!searchingEverywhere) {

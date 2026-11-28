@@ -2,6 +2,7 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <QSet>
 #include <QStringList>
 #include <qqmlintegration.h>
 #include <vector>
@@ -42,6 +43,7 @@ class GalleryModel final : public QAbstractListModel {
     Q_PROPERTY(bool scanning READ scanning NOTIFY scanningChanged)
     Q_PROPERTY(bool smartAvailable READ smartAvailable NOTIFY smartChanged)
     Q_PROPERTY(QString smartStatus READ smartStatus NOTIFY smartChanged)
+    Q_PROPERTY(bool favouritesOnly READ favouritesOnly WRITE setFavouritesOnly NOTIFY favouritesChanged)
 
 public:
     enum Role {
@@ -88,6 +90,11 @@ public:
     bool smartAvailable() const { return backend_.smartAvailable(); }
     QString smartStatus() const { return backend_.smartStatus(); }
     MediaBackend &backend() const { return backend_; }
+    bool favouritesOnly() const { return favouritesOnly_; }
+    bool isFavourite(const QString &id) const { return favourites_.contains(id); }
+    void setFavouritesFile(const QString &file);
+    void setFavouritesOnly(bool enabled);
+    void toggleFavourite(const QString &id);
 
     Q_INVOKABLE int rowOf(const QString &id) const;  // -1 when not visible
     Q_INVOKABLE QString idAt(int row) const;         // empty when out of range
@@ -111,6 +118,7 @@ signals:
     void smartChanged();
     // Rows were rebuilt; the folder list listens to stay in step.
     void rebuilt();
+    void favouritesChanged();
 
 private:
     friend class FolderModel;
@@ -135,6 +143,9 @@ private:
     Scope scope_ = Subfolders;
     std::vector<int> rows_;     // Backend index of each visible row.
     std::vector<int> rowOfSource_;  // Visible row of each backend index, or -1.
+    QSet<QString> favourites_;
+    QString favouritesFile_;
+    bool favouritesOnly_ = false;
 };
 
 // Folders that hold photos, built from the same catalog and search as the grid.

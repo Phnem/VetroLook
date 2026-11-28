@@ -2,6 +2,7 @@
 #include "enginebackend.h"
 #include "image-files.h"
 #include "media.h"
+#include "media-file.h"
 #include "smartclassifier.h"
 #include "thumbcache.h"
 #ifdef VETRO_QT_HAS_VIDEO
@@ -95,12 +96,24 @@ bool videoFile(const std::filesystem::path &path)
 #endif
 }
 
+bool catalogVideo(const std::filesystem::path &path)
+{
+    if (!videoFile(path))
+        return false;
+    if (toQString(path.extension().native()).compare(QLatin1String(".ts"), Qt::CaseInsensitive) != 0)
+        return true;
+    // TypeScript and MPEG transport streams share an extension.
+    uint8_t header[HeaderProbeBytes];
+    const auto length = ReadMediaHeader(path, header);
+    return length && RouteForBytes(header, length).IsVideo();
+}
+
 std::vector<std::filesystem::path> listAssets(const std::filesystem::path &folder, std::error_code &error)
 {
     std::vector<std::filesystem::path> paths;
     for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
         std::error_code entryError;
-        if ((PreviewExtension(it->path()) || videoFile(it->path())) && it->is_regular_file(entryError))
+        if (it->is_regular_file(entryError) && (PreviewExtension(it->path()) || catalogVideo(it->path())))
             paths.push_back(it->path());
     }
     std::sort(paths.begin(), paths.end());
@@ -224,7 +237,7 @@ public:
     void run() override
     {
         if (!cancelled_.load() && !path_.empty()) {
-            const ThumbKey key{path_, size_, modified_, edge_};
+            const ThumbKey key{path_, size_, modified_, edge_, videoDirectory_.empty() ? 0 : 2};
             image_ = ThumbCache::instance().load(key);
             if (image_.isNull() && !cancelled_.load()) {
                 const auto cancelled = [this] { return cancelled_.load(); };
@@ -496,9 +509,10 @@ void EngineBackend::appendAssets(std::vector<ScanEntry> entries)
         AssetInfo asset;
         asset.id = id;
         asset.name = toQString(entry.path.filename().native());
+        asset.filePath = toQString(entry.path.native());
         const bool photo = !videoFile(entry.path);
         if (!photo) {
-            asset.videoPath = toQString(entry.path.native());
+            asset.videoPath = asset.filePath;
 #ifdef VETRO_QT_HAS_VIDEO
             asset.thumbnail = QUrl(QStringLiteral("image://vetro-engine/video/") + id);
 #endif

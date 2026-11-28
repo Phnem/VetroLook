@@ -14,6 +14,7 @@ struct ThumbKey {
     qint64 size = 0;
     qint64 modified = 0;
     int edge = 0;
+    int rendition = 0;
 };
 
 // Thumbnails on disk, in the user's cache folder, so a library opens without

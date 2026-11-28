@@ -15,6 +15,7 @@
 
 #include <QQuickWindow>
 #include <QStandardPaths>
+#include <QStandardPaths>
 #include <QTimer>
 
 #ifdef VETRO_SHELL_WITH_ENGINE
@@ -392,6 +393,11 @@ int main(int argc, char *argv[])
         backend = std::move(synthetic);
     }
     vetro::GalleryModel gallery(*backend);
+#ifdef VETRO_SHELL_WITH_ENGINE
+    if (engineBackend && !parser.isSet(capture))
+        gallery.setFavouritesFile(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
+                                  + QStringLiteral("/vetrolook.ini"));
+#endif
     vetro::FolderModel folders(gallery);
     vetro::ViewerSession session(*backend, gallery);
 

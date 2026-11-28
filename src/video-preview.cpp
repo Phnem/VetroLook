@@ -94,6 +94,18 @@ struct Api {
     }
 };
 
+bool darkCover(const Image &frame)
+{
+    unsigned bright = 0;
+    unsigned sampled = 0;
+    for (size_t i = 0; i + 3 < frame.pixels.size(); i += 4 * 19) {
+        const auto *pixel = frame.pixels.data() + i;
+        bright += std::max({pixel[0], pixel[1], pixel[2]}) > 24;
+        ++sampled;
+    }
+    return sampled > 0 && bright * 100 < sampled * 3;
+}
+
 } // namespace
 
 struct VideoPreview::Data {
@@ -193,10 +205,11 @@ std::shared_ptr<Image> VideoPreview::cover(const std::filesystem::path &director
 
     auto &d = *player->data_;
     const auto deadline = std::chrono::steady_clock::now() + 2500ms;
+    std::shared_ptr<Image> firstFrame;
     while (!cancelled() && std::chrono::steady_clock::now() < deadline) {
         const auto state = player->poll();
         if (!state.error.empty())
-            return {};
+            break;
         if (d.api.update(d.renderer) & MPV_RENDER_UPDATE_FRAME) {
             mpv_render_frame_info info{};
             d.api.renderInfo(d.renderer, {MPV_RENDER_PARAM_NEXT_FRAME_INFO, &info});
@@ -218,6 +231,13 @@ std::shared_ptr<Image> VideoPreview::cover(const std::filesystem::path &director
                         && !(info.flags & MPV_RENDER_FRAME_INFO_REDRAW)) {
                         for (size_t i = 3; i < frame->pixels.size(); i += 4)
                             frame->pixels[i] = 255;
+                        // Some clips open on black. Try once inside the clip
+                        // and keep its first decoded frame if seeking fails.
+                        if (!firstFrame && state.duration > .5 && darkCover(*frame)) {
+                            firstFrame = std::move(frame);
+                            player->seek(std::min(1.5, state.duration * .35));
+                            continue;
+                        }
                         return frame;
                     }
                 }
@@ -225,7 +245,7 @@ std::shared_ptr<Image> VideoPreview::cover(const std::filesystem::path &director
         }
         std::this_thread::sleep_for(10ms);
     }
-    return {};
+    return cancelled() ? nullptr : firstFrame;
 }
 
 bool VideoPreview::open(const std::string &path)

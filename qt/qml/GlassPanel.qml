@@ -5,8 +5,9 @@ import QtQuick
 // scrolled underneath can be clicked through it.
 Item {
     id: panel
-    required property FrostBackdrop frost
+    property FrostBackdrop frost: null
     property real radius: 22
+    property bool interactive: true
     // Position inside the backdrop. A panel that is a direct child of an item
     // covering the backdrop needs no change.
     property point origin: Qt.point(x, y)
@@ -31,9 +32,9 @@ Item {
 
     ShaderEffect {
         anchors.fill: parent
-        visible: panel.frost.running
-        property var source: panel.frost.texture
-        property size backdropSize: Qt.size(panel.frost.width, panel.frost.height)
+        visible: panel.frost?.running ?? false
+        property var source: panel.frost?.texture ?? null
+        property size backdropSize: panel.frost ? Qt.size(panel.frost.width, panel.frost.height) : Qt.size(1, 1)
         property point panelOffset: panel.origin
         property size panelSize: Qt.size(width, height)
         property real backdropScale: panel.backdropScale
@@ -45,7 +46,7 @@ Item {
     }
 
     Rectangle {
-        visible: !panel.frost.running
+        visible: !(panel.frost?.running ?? false)
         anchors.fill: parent
         radius: panel.radius
         color: Theme.glassFallback
@@ -62,6 +63,7 @@ Item {
 
     MouseArea {
         anchors.fill: parent
+        enabled: panel.interactive
         acceptedButtons: Qt.AllButtons
         hoverEnabled: true
         onWheel: wheel => wheel.accepted = true

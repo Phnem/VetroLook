@@ -68,6 +68,8 @@ FocusScope {
     }
     function setViewMode(mode) {
         openMenu = ""
+        if (mode === 1)
+            gallery.favouritesOnly = false
         morph.reset()
         viewMode = mode
         gallery.folder = ""
@@ -75,6 +77,13 @@ FocusScope {
             folderGrid.forceActiveFocus()
         else
             grid.forceActiveFocus()
+    }
+    Connections {
+        target: library.gallery
+        function onFavouritesChanged() {
+            if (library.gallery.favouritesOnly && library.viewMode !== 0)
+                library.setViewMode(0)
+        }
     }
     function openFolder(card) {
         if (morph.active)

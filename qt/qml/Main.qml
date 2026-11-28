@@ -15,6 +15,15 @@ Window {
     readonly property bool floating: visibility === Window.Windowed
     readonly property bool viewing: session.state !== ViewerSession.Closed
     readonly property real cornerRadius: floating && GraphicsInfo.api !== GraphicsInfo.Software ? 26 : 0
+    function toggleFullScreen() { windowMotion.toggleFullScreen() }
+    function toggleMaximized() { windowMotion.toggleMaximized() }
+    WindowMotion {
+        id: windowMotion
+        objectName: "windowMotion"
+        window: windowMotionRoot
+    }
+    readonly property Window windowMotionRoot: window
+    readonly property bool windowAnimating: windowMotion.running
 
     width: 1280
     height: 800
@@ -92,7 +101,7 @@ Window {
     }
     Shortcut {
         sequence: "F11"
-        onActivated: window.visibility === Window.FullScreen ? window.showNormal() : window.showFullScreen()
+        onActivated: window.toggleFullScreen()
     }
     Shortcut {
         sequences: [StandardKey.Quit, "Ctrl+W"]
@@ -110,6 +119,7 @@ Window {
     Item {
         id: surface
         anchors.fill: parent
+        scale: windowMotion.contentScale
         layer.enabled: window.cornerRadius > 0
         layer.effect: ShaderEffect {
             property size itemSize: Qt.size(surface.width, surface.height)
@@ -165,7 +175,7 @@ Window {
 
     ResizeHandles {
         anchors.fill: parent
-        visible: window.floating
+        visible: window.floating && !window.windowAnimating
         window: window
     }
 }

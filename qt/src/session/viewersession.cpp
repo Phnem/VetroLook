@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "viewersession.h"
 
+#include <QDateTime>
+#include <QImageIOHandler>
+#include <QImageReader>
 #include <algorithm>
 
 namespace vetro {
@@ -13,6 +16,30 @@ ViewerSession::ViewerSession(MediaBackend &backend, GalleryModel &gallery, QObje
     // The gallery connected to the backend first, so it is already rebuilt here.
     connect(&backend_, &MediaBackend::assetsChanged, this, &ViewerSession::revalidate);
     connect(&gallery_, &GalleryModel::modelReset, this, &ViewerSession::selectionChanged);
+    connect(&gallery_, &GalleryModel::favouritesChanged, this, &ViewerSession::favouriteChanged);
+    connect(this, &ViewerSession::selectionChanged, this, &ViewerSession::favouriteChanged);
+}
+
+QVariantMap ViewerSession::details() const
+{
+    QSize size = frame_.size();
+    if (!asset_.filePath.isEmpty() && asset_.videoPath.isEmpty()) {
+        QImageReader reader(asset_.filePath);
+        const QSize original = reader.size();
+        if (original.isValid()) {
+            size = original;
+            if (reader.transformation() & QImageIOHandler::TransformationRotate90)
+                size.transpose();
+        }
+    }
+    return {
+        {QStringLiteral("size"), size},
+        {QStringLiteral("name"), asset_.name},
+        {QStringLiteral("type"), asset_.extension.toUpper()},
+        {QStringLiteral("bytes"), asset_.size},
+        {QStringLiteral("modified"), QDateTime::fromMSecsSinceEpoch(asset_.modified)},
+        {QStringLiteral("path"), asset_.filePath},
+    };
 }
 
 ViewerSession::~ViewerSession()

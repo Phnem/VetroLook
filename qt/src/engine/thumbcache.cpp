@@ -40,6 +40,8 @@ QString ThumbCache::fileFor(const ThumbKey &key, bool alpha) const
                                 qsizetype(native.size() * sizeof(native[0]))));
     hash.addData(QByteArray::number(key.size) + '|' + QByteArray::number(key.modified) + '|' +
                  QByteArray::number(key.edge));
+    if (key.rendition)
+        hash.addData('|' + QByteArray::number(key.rendition));
     const QString name = QString::fromLatin1(hash.result().toHex());
     return folder_ + QLatin1Char('/') + name.left(2) + QLatin1Char('/') + name +
            (alpha ? QStringLiteral(".png") : QStringLiteral(".jpg"));

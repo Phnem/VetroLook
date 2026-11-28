@@ -50,7 +50,9 @@ Button {
         }
     }
 
-    ToolTip.visible: hovered && text.length > 0 && !active
-    ToolTip.text: text
-    ToolTip.delay: 650
+    GlassHint {
+        target: button
+        text: button.text
+        visible: button.hovered && text.length > 0 && !button.active && !button.down
+    }
 }

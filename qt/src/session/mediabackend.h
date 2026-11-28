@@ -22,6 +22,7 @@ struct AssetInfo {
     qint64 size = 0;      // Bytes.
     qint64 modified = 0;  // Milliseconds since the epoch, UTC.
     QString videoPath;    // Native local file, only for catalogued videos.
+    QString filePath;     // Native local file, empty for synthetic assets.
 };
 
 // Interface shared by the synthetic gallery and the real file backend.

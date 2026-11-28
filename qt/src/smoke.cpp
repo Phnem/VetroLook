@@ -2,20 +2,26 @@
 #include "smoke.h"
 
 #include <QDir>
+#include <QClipboard>
 #include <QGuiApplication>
 #include <QImage>
 #include <QJSValue>
 #include <QKeyEvent>
+#include <QMimeData>
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
+#include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QTextStream>
 #include <cmath>
+#include <memory>
 
 #include "demobackend.h"
 #include "gallerymodel.h"
+#include "photoedits.h"
 #include "viewersession.h"
 
 namespace vetro {
@@ -78,6 +84,8 @@ public:
             virtualisation();
             galleryKeyboard();
             viewerKeyboard();
+            viewerTools();
+            fullScreen();
             staleResults();
             errorState();
             search();
@@ -288,7 +296,9 @@ private:
         if (!shown) {
             out_ << "      row " << session_.currentRow() << ", strip count " << strip->property("count").toInt()
                  << ", contentX " << strip->property("contentX").toReal() << ", originX "
-                 << strip->property("originX").toReal() << ", slide x " << found.x() << Qt::endl;
+                 << strip->property("originX").toReal() << ", slide x " << found.x()
+                 << ", strip visible " << strip->isVisible() << ", chrome " << viewer_->property("chromeShown").toBool()
+                 << ", current index " << strip->property("currentIndex").toInt() << Qt::endl;
         }
     }
 
@@ -322,12 +332,15 @@ private:
         check(ready("demo-00002"), "Left opens the previous photo");
 
         key(Qt::Key_Plus, Qt::ShiftModifier);
-        check(viewer_->property("zoom").toReal() > 1.3, "+ zooms in");
+        check(waitFor([&] { return viewer_->property("zoom").toReal() > 1.3; }), "+ zooms in");
         key(Qt::Key_0);
-        check(qFuzzyCompare(viewer_->property("zoom").toReal(), 1.0), "0 fits the window");
+        check(waitFor([&] { return std::abs(viewer_->property("zoom").toReal() - 1) < .001; }),
+              "0 fits the photo inside the window");
         key(Qt::Key_1);
-        check(std::abs(viewer_->property("pixelScale").toReal() * window_->devicePixelRatio() - 1) < .01,
-              "1 shows actual pixels");
+        const auto expectedCover = std::max(window_->width() / qreal(session_.frameSize().width()),
+                                            window_->height() / qreal(session_.frameSize().height()));
+        check(waitFor([&] { return std::abs(viewer_->property("pixelScale").toReal() - expectedCover) < .001; }),
+              "1 fills the window at the smallest scale that removes borders");
         key(Qt::Key_R);
         check(viewer_->property("turns").toInt() == 1, "R rotates");
         key(Qt::Key_R, Qt::ShiftModifier);
@@ -362,6 +375,107 @@ private:
               "no earlier result replaces it");
         key(Qt::Key_Escape);
         backend_.setLatency(90);
+    }
+
+    void viewerTools()
+    {
+        session_.open("demo-00001");
+        if (!ready("demo-00001"))
+            return;
+        const auto click = [this](QQuickItem *control) {
+            if (!control)
+                return;
+            ensureActive();
+            QTest::mouseClick(window_, Qt::LeftButton, Qt::NoModifier, sceneRect(control).center().toPoint());
+        };
+        auto *info = item("informationButton", viewer_);
+        auto *panel = item("informationPanel", viewer_);
+        auto *theme = engine_.singletonInstance<QObject *>("VetroLook.Shell", "Theme");
+        if (info && theme) {
+            const bool russian = theme->property("russian").toBool();
+            theme->setProperty("russian", true);
+            auto *hint = info->findChild<QObject *>("glassHint");
+            QTest::mouseMove(window_, sceneRect(info).center().toPoint(), 20);
+            check(hint && waitFor([&] { return hint->property("visible").toBool(); })
+                       && hint->property("text").toString() == QString::fromUtf8("Информация"),
+                  "the glass tooltip follows the selected language");
+            theme->setProperty("russian", russian);
+        }
+        click(info);
+        check(panel && waitFor([&] { return panel->isVisible(); }), "Information opens the photo details");
+        key(Qt::Key_Escape);
+        check(session_.state() == ViewerSession::Ready, "Escape dismisses details and leaves the photo open");
+
+        auto *copy = item("copyButton", viewer_);
+        auto *clipboard = QGuiApplication::clipboard();
+        auto original = std::make_unique<QMimeData>();
+        if (const auto *mime = clipboard->mimeData()) {
+            for (const auto &format : mime->formats())
+                original->setData(format, mime->data(format));
+        }
+        click(copy);
+        check(copy && waitFor([&] { return clipboard->image().size() == session_.frameSize(); }),
+              "Copy puts the photo on the system clipboard");
+        clipboard->setMimeData(original.release());
+        auto *favourite = item("favouriteButton", viewer_);
+        click(favourite);
+        check(session_.favourite(), "the heart adds the current photo to favourites");
+        gallery_.setFavouritesOnly(true);
+        check(gallery_.count() == 1 && gallery_.idAt(0) == session_.currentId(), "the library can show favourites only");
+        gallery_.setFavouritesOnly(false);
+        click(favourite);
+        check(!session_.favourite(), "clicking the heart again removes the favourite");
+
+        click(item("editButton", viewer_));
+        auto *edits = viewer_->findChild<PhotoEdits *>("photoEdits");
+        if (edits && viewer_->property("editing").toBool()) {
+            const QSize source = session_.frameSize();
+            edits->rotate(1);
+            check(edits->size() == source.transposed(), "the real editor rotates the draft");
+            edits->crop(QRectF(.25, .25, .5, .5));
+            const QSize cropped = edits->size();
+            edits->mark(PhotoEdits::Arrow, {QPointF(.1, .1), QPointF(.9, .9)}, Qt::red, .02);
+            const QImage annotated = edits->image();
+            QTemporaryDir output;
+            const QString file = output.filePath("edited.png");
+            QSignalSpy save(edits, &PhotoEdits::saved);
+            edits->saveCopy(QUrl::fromLocalFile(file));
+            check(waitFor([&] { return !save.isEmpty(); }) && save.first().first().toBool()
+                  && QImage(file).convertToFormat(annotated.format()) == annotated,
+                  "the editor exports its cropped and annotated draft to a new PNG");
+            edits->undo();
+            check(edits->size() == cropped && edits->image() != annotated, "Undo removes the last annotation");
+            key(Qt::Key_Escape);
+            key(Qt::Key_Escape);
+        } else {
+            check(false, "Edit opens the photo editor");
+        }
+        QTest::qWait(220);
+        key(Qt::Key_Right);
+        check(viewer_->property("waitingForSlide").toBool() || viewer_->property("sliding").toBool(),
+              "normal navigation animates to the next photo");
+        key(Qt::Key_Right);
+        check(!viewer_->property("waitingForSlide").toBool() && !viewer_->property("sliding").toBool(),
+              "rapid navigation skips the slide animation");
+        check(ready("demo-00003"), "rapid navigation lands on the most recent photo");
+        key(Qt::Key_Escape);
+        waitFor([&] { return session_.state() == ViewerSession::Closed && grid_->hasActiveFocus(); });
+    }
+
+    void fullScreen()
+    {
+        const QRect start = window_->geometry();
+        QSignalSpy transitions(window_, SIGNAL(windowAnimatingChanged()));
+        press(Qt::Key_F11);
+        check(waitFor([&] { return window_->visibility() == QWindow::FullScreen
+                                  && !window_->property("windowAnimating").toBool(); }),
+              "the transition finishes in native full screen");
+        check(transitions.count() >= 2, "F11 starts and completes an animated window transition");
+        press(Qt::Key_F11);
+        check(waitFor([&] { return window_->visibility() == QWindow::Windowed
+                                  && !window_->property("windowAnimating").toBool() && window_->geometry() == start; }),
+              "leaving full screen restores the window geometry");
+        check(transitions.count() >= 4, "leaving full screen also animates the window");
     }
 
     void errorState()

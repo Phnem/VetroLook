@@ -10,11 +10,27 @@ FocusScope {
     required property ViewerSession session
     required property GalleryModel gallery
 
-    property real zoom: 1  // Relative to "fit the window".
+    property real zoomGoal: 1
+    property point panGoal: Qt.point(0, 0)
+    readonly property real zoom: zoomMotion.value
+    readonly property point pan: clampPan(Qt.point(panX.value, panY.value), zoom)
     property int turns: 0  // Quarter turns, clockwise.
-    property point pan: Qt.point(0, 0)
     property bool chromeShown: true
     property bool hidePhoto: false
+    property string viewedId: ""
+    property double lastNavigation: 0
+    property int direction: 0
+    property bool smoothStrip: false
+    property bool waitingForSlide: false
+    property bool sliding: false
+    property real slideProgress: 0
+    property rect outgoingBounds
+    property int outgoingTurns: 0
+    property string openPanel: ""
+    property var detailRows: []
+    property string notification: ""
+    readonly property bool editing: editorLoader.active
+    readonly property FrostBackdrop editorBackdrop: frost
     signal closeRequested()
 
     readonly property bool video: session.videoPath.length > 0
@@ -29,6 +45,9 @@ FocusScope {
     readonly property real fitScale: shownWidth > 0 && shownHeight > 0
         ? Math.min(width / shownWidth, height / shownHeight) : 1
     readonly property real pixelScale: fitScale * zoom
+    readonly property bool fitted: Math.abs(zoomGoal - 1) < .001
+    readonly property real coverZoom: shownWidth > 0 && shownHeight > 0
+        ? Math.max(width / shownWidth, height / shownHeight) / fitScale : 1
     readonly property real minZoom: Math.min(1, .1 / fitScale)
     readonly property real maxZoom: Math.max(1, 16 / fitScale)
     readonly property bool wide: width >= 1100
@@ -63,32 +82,117 @@ FocusScope {
         }
     }
 
-    function clampPan(point) {
-        const x = Math.max(0, (shownWidth * pixelScale - width) / 2)
-        const y = Math.max(0, (shownHeight * pixelScale - height) / 2)
+    Spring { id: zoomMotion; target: viewer.zoomGoal; stiffness: 820; dampingRatio: 1 }
+    Spring { id: panX; target: viewer.panGoal.x; stiffness: 820; dampingRatio: 1; precision: .15 }
+    Spring { id: panY; target: viewer.panGoal.y; stiffness: 820; dampingRatio: 1; precision: .15 }
+
+    function clampPan(point, scale) {
+        const x = Math.max(0, (shownWidth * fitScale * scale - width) / 2)
+        const y = Math.max(0, (shownHeight * fitScale * scale - height) / 2)
         return Qt.point(Math.max(-x, Math.min(x, point.x)), Math.max(-y, Math.min(y, point.y)))
     }
-    // Zooms while keeping the picture point under `anchor` still.
+    function setView(scale, point, snap) {
+        zoomGoal = scale
+        panGoal = clampPan(point, scale)
+        if (snap) {
+            zoomMotion.snap(zoomGoal)
+            panX.snap(panGoal.x)
+            panY.snap(panGoal.y)
+        }
+    }
+
+    // Both targets use the same spring, so the point under the pointer stays put.
     function zoomTo(value, anchor) {
         const next = Math.max(minZoom, Math.min(maxZoom, value))
-        const factor = next / zoom
+        const factor = next / zoomGoal
         const centre = Qt.point(width / 2, height / 2)
         const from = anchor === undefined ? centre : anchor
-        const moved = Qt.point(from.x - centre.x - (from.x - centre.x - pan.x) * factor,
-                               from.y - centre.y - (from.y - centre.y - pan.y) * factor)
-        zoom = next
-        pan = clampPan(moved)
+        const moved = Qt.point(from.x - centre.x - (from.x - centre.x - panGoal.x) * factor,
+                               from.y - centre.y - (from.y - centre.y - panGoal.y) * factor)
+        setView(next, moved, false)
     }
-    function fit() {
-        zoom = 1
-        pan = Qt.point(0, 0)
+    function fit(snap) {
+        setView(1, Qt.point(0, 0), snap === true)
     }
-    function actualSize() {
-        zoomTo(1 / (fitScale * Screen.devicePixelRatio))
+    function fill() {
+        setView(coverZoom, Qt.point(0, 0), false)
+    }
+    function toggleFill() {
+        if (fitted)
+            fill()
+        else
+            fit()
     }
     function rotate(step) {
         turns = (turns + step + 4) % 4
-        fit()
+        fit(true)
+    }
+    function stopSlide() {
+        slideMotion.stop()
+        waitingForSlide = false
+        sliding = false
+        outgoing.image = emptyFrame.image
+    }
+    function navigate(row, repeated) {
+        const id = gallery.idAt(row)
+        if (id.length === 0 || id === session.currentId)
+            return
+        const now = Date.now()
+        direction = Math.sign(row - session.currentRow)
+        smoothStrip = !repeated && now - lastNavigation >= 185
+                      && Math.abs(row - session.currentRow) === 1
+        lastNavigation = now
+        stopSlide()
+        if (smoothStrip && ready && !hidePhoto) {
+            outgoingBounds = photoBounds
+            outgoingTurns = turns
+            outgoing.image = session.frame
+            slideProgress = 0
+            waitingForSlide = true
+        }
+        session.open(id)
+        finishNavigation()
+    }
+    function finishNavigation() {
+        if (!waitingForSlide || session.state === ViewerSession.Loading)
+            return
+        waitingForSlide = false
+        if (!ready) {
+            stopSlide()
+            return
+        }
+        sliding = true
+        slideMotion.start()
+    }
+    function toggleInformation() {
+        if (openPanel === "info") {
+            openPanel = ""
+            return
+        }
+        const d = session.details()
+        const locale = Qt.locale(Theme.russian ? "ru_RU" : "en_US")
+        detailRows = [
+            { label: Theme.tr("Name", "Имя"), value: d.name },
+            { label: Theme.tr("Dimensions", "Размер изображения"), value: d.size.width + " × " + d.size.height },
+            { label: Theme.tr("Format", "Формат"), value: d.type },
+            { label: Theme.tr("File size", "Размер файла"), value: d.bytes > 0 ? locale.formattedDataSize(d.bytes) : "" },
+            { label: Theme.tr("Modified", "Изменён"), value: d.bytes > 0 ? d.modified.toLocaleString(locale, Locale.ShortFormat) : "" }
+        ]
+        openPanel = "info"
+    }
+    function notify(message) {
+        notification = message
+        noticeTimer.restart()
+    }
+    function startEditing() {
+        openPanel = ""
+        edits.begin(session.frame, session.filePath, turns)
+        editorLoader.active = true
+        editorLoader.item.forceActiveFocus()
+    }
+    function copyPhoto() {
+        if (ready && !editing)
+            edits.copyPhoto(session.frame, session.filePath, turns)
     }
     function showChrome() {
         leaveDelay.stop()
@@ -103,21 +207,41 @@ FocusScope {
         if (visible) {
             showChrome()
             forceActiveFocus()
+            Qt.callLater(strip.showCurrent)
         }
     }
-    onWidthChanged: pan = clampPan(pan)
-    onHeightChanged: pan = clampPan(pan)
+    onWidthChanged: panGoal = clampPan(panGoal, zoomGoal)
+    onHeightChanged: panGoal = clampPan(panGoal, zoomGoal)
 
     Connections {
         target: viewer.session
         function onSelectionChanged() {
-            viewer.turns = 0
-            viewer.fit()
+            if (viewer.viewedId !== viewer.session.currentId) {
+                if (viewer.session.currentId.length === 0)
+                    viewer.stopSlide()
+                viewer.viewedId = viewer.session.currentId
+                viewer.openPanel = ""
+                viewer.turns = 0
+                viewer.fit(true)
+            }
             Qt.callLater(strip.showCurrent)
         }
+        function onStateChanged() { viewer.finishNavigation() }
+    }
+    NumberAnimation {
+        id: slideMotion
+        target: viewer
+        property: "slideProgress"
+        from: 0
+        to: 1
+        duration: 185
+        easing.type: Easing.OutCubic
+        onFinished: viewer.stopSlide()
     }
 
     Keys.onPressed: event => {
+        if (editing)
+            return
         if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
             return
         if (event.key === Qt.Key_Space && player) {
@@ -127,18 +251,23 @@ FocusScope {
             return
         }
         switch (event.key) {
-        case Qt.Key_Left: session.step(-1); break
-        case Qt.Key_Right: session.step(1); break
-        case Qt.Key_Home: session.openRow(0); break
-        case Qt.Key_End: session.openRow(gallery.count - 1); break
-        case Qt.Key_0: fit(); break
-        case Qt.Key_1: actualSize(); break
+        case Qt.Key_Left: navigate(session.currentRow - 1, event.isAutoRepeat); break
+        case Qt.Key_Right: navigate(session.currentRow + 1, event.isAutoRepeat); break
+        case Qt.Key_Home: navigate(0, true); break
+        case Qt.Key_End: navigate(gallery.count - 1, true); break
+        case Qt.Key_0: if (ready) fit(); break
+        case Qt.Key_1: if (ready) fill(); break
         case Qt.Key_Plus:
-        case Qt.Key_Equal: zoomTo(zoom * 1.35); break
-        case Qt.Key_Minus: zoomTo(zoom / 1.35); break
+        case Qt.Key_Equal: if (ready) zoomTo(zoomGoal * 1.35); break
+        case Qt.Key_Minus: if (ready) zoomTo(zoomGoal / 1.35); break
         case Qt.Key_R: rotate(event.modifiers & Qt.ShiftModifier ? -1 : 1); break
         case Qt.Key_Escape:
-        case Qt.Key_Backspace: closeRequested(); break
+        case Qt.Key_Backspace:
+            if (openPanel.length > 0)
+                openPanel = ""
+            else
+                closeRequested()
+            break
         case Qt.Key_Tab:
         case Qt.Key_Backtab:
             showChrome()
@@ -147,6 +276,11 @@ FocusScope {
         }
         showChrome()
         event.accepted = true
+    }
+    Shortcut {
+        sequences: [StandardKey.Copy]
+        enabled: viewer.visible && viewer.ready && !viewer.editing
+        onActivated: viewer.copyPhoto()
     }
 
     HoverHandler {
@@ -165,7 +299,7 @@ FocusScope {
     Timer {
         id: leaveDelay
         interval: 600
-        onTriggered: viewer.chromeShown = false
+        onTriggered: { if (viewer.openPanel.length === 0) viewer.chromeShown = false }
     }
 
     Item {
@@ -201,21 +335,33 @@ FocusScope {
         }
         Image {
             anchors.fill: parent
-            visible: viewer.session.state === ViewerSession.Loading
+            visible: viewer.session.state === ViewerSession.Loading && !viewer.waitingForSlide
             source: viewer.session.thumbnail
             sourceSize: Qt.size(384, 336)
             fillMode: Image.PreserveAspectFit
             asynchronous: true
         }
+        FrameView { id: emptyFrame; visible: false }
+        FrameView {
+            id: outgoing
+            visible: viewer.waitingForSlide || viewer.sliding
+            opacity: 1 - viewer.slideProgress
+            x: viewer.outgoingBounds.x - viewer.direction * 36 * viewer.slideProgress
+            y: viewer.outgoingBounds.y
+            width: viewer.outgoingBounds.width
+            height: viewer.outgoingBounds.height
+            rotation: viewer.outgoingTurns * 90
+        }
         FrameView {
             id: photoFrame
             objectName: "frameView"
             visible: viewer.ready
-            opacity: viewer.hidePhoto ? 0 : 1
+            opacity: viewer.hidePhoto ? 0 : viewer.sliding ? viewer.slideProgress : 1
             image: viewer.session.frame
             width: viewer.natural.width * viewer.pixelScale
             height: viewer.natural.height * viewer.pixelScale
             x: (viewer.width - width) / 2 + viewer.pan.x
+               + (viewer.sliding ? viewer.direction * 36 * (1 - viewer.slideProgress) : 0)
             y: (viewer.height - height) / 2 + viewer.pan.y
             rotation: viewer.turns * 90
             Accessible.role: Accessible.Graphic
@@ -239,20 +385,24 @@ FocusScope {
         cursorShape: viewer.zoom > 1 ? (pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : Qt.ArrowCursor
         onPressed: mouse => {
             viewer.forceActiveFocus()
+            viewer.openPanel = ""
             grabbed = Qt.point(mouse.x, mouse.y)
-            from = viewer.pan
+            from = viewer.panGoal
         }
         onPositionChanged: mouse => {
             if (pressed)
-                viewer.pan = viewer.clampPan(Qt.point(from.x + mouse.x - grabbed.x, from.y + mouse.y - grabbed.y))
+                viewer.panGoal = viewer.clampPan(Qt.point(from.x + mouse.x - grabbed.x, from.y + mouse.y - grabbed.y),
+                                                viewer.zoomGoal)
         }
         onDoubleClicked: {
-            if (!viewer.video)
-                viewer.zoom === 1 ? viewer.actualSize() : viewer.fit()
+            if (viewer.ready)
+                viewer.toggleFill()
         }
         onWheel: wheel => {
-            if (!viewer.video)
-                viewer.zoomTo(viewer.zoom * Math.pow(1.2, wheel.angleDelta.y / 120), Qt.point(wheel.x, wheel.y))
+            if (viewer.ready) {
+                const delta = wheel.pixelDelta.y !== 0 ? wheel.pixelDelta.y * 3 : wheel.angleDelta.y
+                viewer.zoomTo(viewer.zoomGoal * Math.pow(1.2, delta / 120), Qt.point(wheel.x, wheel.y))
+            }
         }
     }
 
@@ -268,8 +418,9 @@ FocusScope {
         id: chrome
         objectName: "viewerChrome"
         anchors.fill: parent
-        opacity: viewer.chromeShown ? 1 : 0
+        opacity: viewer.chromeShown && !viewer.editing ? 1 : 0
         visible: opacity > 0
+        enabled: !viewer.editing
         Behavior on opacity { NumberAnimation { duration: 200 } }
 
         MouseArea {
@@ -301,7 +452,7 @@ FocusScope {
             width: title.width
             horizontalAlignment: Text.AlignHCenter
             visible: viewer.ready
-            text: qsTr("%1 × %2   •   %3%").arg(viewer.natural.width).arg(viewer.natural.height)
+            text: ("%1 × %2   •   %3%").arg(viewer.natural.width).arg(viewer.natural.height)
                       .arg(Math.round(viewer.pixelScale * Screen.devicePixelRatio * 100))
             color: Theme.dim
             style: Text.Raised
@@ -320,7 +471,7 @@ FocusScope {
             height: 44
             IconButton {
                 anchors.centerIn: parent
-                text: qsTr("Back")
+                text: Theme.tr("Back", "Назад")
                 glyph: "back"
                 onClicked: viewer.closeRequested()
             }
@@ -343,10 +494,10 @@ FocusScope {
             height: 44
             IconButton {
                 anchors.centerIn: parent
-                text: qsTr("Previous photo")
+                text: Theme.tr("Previous photo", "Предыдущее фото")
                 glyph: "back"
                 enabled: viewer.session.currentRow > 0
-                onClicked: viewer.session.step(-1)
+                onClicked: viewer.navigate(viewer.session.currentRow - 1, false)
             }
         }
         GlassPanel {
@@ -358,10 +509,10 @@ FocusScope {
             height: 44
             IconButton {
                 anchors.centerIn: parent
-                text: qsTr("Next photo")
+                text: Theme.tr("Next photo", "Следующее фото")
                 glyph: "chevron"
                 enabled: viewer.session.currentRow >= 0 && viewer.session.currentRow < viewer.gallery.count - 1
-                onClicked: viewer.session.step(1)
+                onClicked: viewer.navigate(viewer.session.currentRow + 1, false)
             }
         }
 
@@ -378,26 +529,26 @@ FocusScope {
                 x: 6
                 y: 2
                 width: 36
-                text: qsTr("Zoom out")
+                text: Theme.tr("Zoom out", "Уменьшить")
                 glyph: "minus"
-                onClicked: viewer.zoomTo(viewer.zoom / 1.35)
+                onClicked: viewer.zoomTo(viewer.zoomGoal / 1.35)
             }
             AccentSlider {
                 x: 44
                 y: 4
                 width: 148
                 height: 36
-                Accessible.name: qsTr("Zoom")
-                value: Math.log(viewer.zoom / viewer.minZoom) / Math.log(viewer.maxZoom / viewer.minZoom)
+                Accessible.name: Theme.tr("Zoom", "Масштаб")
+                value: Math.log(viewer.zoomGoal / viewer.minZoom) / Math.log(viewer.maxZoom / viewer.minZoom)
                 onMoved: viewer.zoomTo(viewer.minZoom * Math.pow(viewer.maxZoom / viewer.minZoom, value))
             }
             IconButton {
                 x: 194
                 y: 2
                 width: 36
-                text: qsTr("Zoom in")
+                text: Theme.tr("Zoom in", "Увеличить")
                 glyph: "plus"
-                onClicked: viewer.zoomTo(viewer.zoom * 1.35)
+                onClicked: viewer.zoomTo(viewer.zoomGoal * 1.35)
             }
         }
 
@@ -413,22 +564,49 @@ FocusScope {
 
             Row {
                 anchors.centerIn: parent
-                IconButton { text: qsTr("Information"); glyph: "info"; enabled: false }
-                IconButton { text: qsTr("Copy"); glyph: "copy"; enabled: false }
-                IconButton { text: qsTr("Favourite"); glyph: "heart"; enabled: false }
                 IconButton {
-                    text: qsTr("Rotate")
+                    objectName: "informationButton"
+                    text: Theme.tr("Information", "Информация")
+                    glyph: "info"
+                    enabled: viewer.ready
+                    selected: viewer.openPanel === "info"
+                    onClicked: viewer.toggleInformation()
+                }
+                IconButton {
+                    objectName: "copyButton"
+                    text: Theme.tr("Copy photo", "Копировать фото")
+                    glyph: "copy"
+                    enabled: viewer.ready && !edits.busy
+                    onClicked: viewer.copyPhoto()
+                }
+                IconButton {
+                    objectName: "favouriteButton"
+                    text: viewer.session.favourite ? Theme.tr("Remove from favourites", "Убрать из избранного")
+                                                     : Theme.tr("Add to favourites", "Добавить в избранное")
+                    glyph: "heart"
+                    enabled: viewer.ready
+                    selected: viewer.session.favourite
+                    onClicked: viewer.session.toggleFavourite()
+                }
+                IconButton {
+                    text: Theme.tr("Rotate", "Повернуть")
                     glyph: "rotate"
                     enabled: viewer.ready
                     onClicked: viewer.rotate(1)
                 }
                 IconButton {
-                    text: viewer.zoom === 1 ? qsTr("Actual size") : qsTr("Fit")
-                    glyph: viewer.zoom === 1 ? "expand" : "compress"
+                    text: viewer.fitted ? Theme.tr("Fill window", "Заполнить окно")
+                                        : Theme.tr("Fit entire photo", "Вместить фото целиком")
+                    glyph: viewer.fitted ? "expand" : "compress"
                     enabled: viewer.ready
-                    onClicked: viewer.zoom === 1 ? viewer.actualSize() : viewer.fit()
+                    onClicked: viewer.toggleFill()
                 }
-                IconButton { text: qsTr("More actions"); glyph: "dots"; enabled: false }
+                IconButton {
+                    text: Theme.tr("More actions", "Другие действия")
+                    glyph: "dots"
+                    selected: viewer.openPanel === "more"
+                    onClicked: viewer.openPanel = selected ? "" : "more"
+                }
             }
         }
 
@@ -447,7 +625,7 @@ FocusScope {
                 anchors.leftMargin: 4
                 anchors.verticalCenter: parent.verticalCenter
                 glyph: viewer.player?.paused ? "play" : "pause"
-                text: viewer.player?.paused ? qsTr("Play") : qsTr("Pause")
+                text: viewer.player?.paused ? Theme.tr("Play", "Воспроизвести") : Theme.tr("Pause", "Пауза")
                 enabled: viewer.player?.playingVideo === true
                 onClicked: viewer.player.togglePlayback()
             }
@@ -461,7 +639,7 @@ FocusScope {
                 value: viewer.player?.position ?? 0
                 live: false
                 enabled: viewer.player?.duration > 0
-                Accessible.name: qsTr("Seek")
+                Accessible.name: Theme.tr("Seek", "Позиция воспроизведения")
                 onMoved: viewer.player.seek(value)
             }
             Text {
@@ -485,10 +663,12 @@ FocusScope {
             width: 100
             height: 44
             LabelButton {
+                objectName: "editButton"
                 anchors.fill: parent
                 anchors.margins: 4
-                text: qsTr("Edit")
-                enabled: false
+                text: Theme.tr("Edit", "Правка")
+                enabled: viewer.ready
+                onClicked: viewer.startEditing()
             }
         }
 
@@ -514,21 +694,39 @@ FocusScope {
                 // No thumbnails are requested while the viewer is closed.
                 model: viewer.visible ? viewer.gallery : null
 
-                // The open slide is wider than the rest, so let the view track
-                // it as its current item rather than computing a position.
                 highlightRangeMode: ListView.ApplyRange
                 preferredHighlightBegin: (width - 118) / 2
                 preferredHighlightEnd: (width + 118) / 2
                 highlightMoveDuration: 0
                 highlightResizeDuration: 0
 
+                NumberAnimation {
+                    id: stripMotion
+                    target: strip
+                    property: "contentX"
+                    duration: 185
+                    easing.type: Easing.OutCubic
+                }
+                onMovementStarted: stripMotion.stop()
+
                 function showCurrent() {
                     const row = viewer.session.currentRow
                     if (row < 0 || row >= count)
                         return
+                    stripMotion.stop()
+                    const start = contentX
+                    const smooth = viewer.smoothStrip && Math.abs(currentIndex - row) === 1 && !moving
+                    viewer.smoothStrip = false
                     currentIndex = row
                     forceLayout()
                     positionViewAtIndex(row, ListView.Center)
+                    const end = contentX
+                    if (smooth && Math.abs(start - end) > 1) {
+                        contentX = start
+                        stripMotion.from = start
+                        stripMotion.to = end
+                        stripMotion.start()
+                    }
                 }
                 onCountChanged: Qt.callLater(showCurrent)
                 onWidthChanged: Qt.callLater(showCurrent)
@@ -565,10 +763,111 @@ FocusScope {
                     }
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: viewer.session.open(slide.assetId)
+                        onClicked: viewer.navigate(viewer.gallery.rowOf(slide.assetId), false)
                     }
                 }
             }
+        }
+
+        Popover {
+            objectName: "informationPanel"
+            z: 2
+            frost: frost
+            open: viewer.openPanel === "info"
+            x: Math.round((viewer.width - width) / 2)
+            y: dock.y - height - 10
+            width: Math.min(394, viewer.width - 28)
+            height: detailsColumn.height + padding * 2
+            padding: 14
+            onDismissed: viewer.openPanel = ""
+            Column {
+                id: detailsColumn
+                width: parent.width
+                spacing: 6
+                Repeater {
+                    model: viewer.detailRows
+                    Text {
+                        required property var modelData
+                        width: parent.width
+                        visible: modelData.value.length > 0
+                        text: modelData.label + "    " + modelData.value
+                        textFormat: Text.PlainText
+                        elide: Text.ElideMiddle
+                        color: Theme.text
+                        font.family: Theme.uiFont
+                        font.pixelSize: 13
+                    }
+                }
+                LabelButton {
+                    width: 156
+                    visible: viewer.session.filePath.length > 0
+                    text: Theme.tr("Copy file path", "Копировать путь")
+                    onClicked: { edits.copyText(viewer.session.filePath); viewer.notify(Theme.tr("Path copied", "Путь скопирован")) }
+                }
+            }
+        }
+        Popover {
+            z: 2
+            frost: frost
+            open: viewer.openPanel === "more"
+            x: dock.x + dock.width - width
+            y: dock.y - height - 10
+            width: 192
+            height: 54
+            onDismissed: viewer.openPanel = ""
+            LabelButton {
+                anchors.fill: parent
+                text: viewer.window.visibility === Window.FullScreen
+                      ? Theme.tr("Exit full screen", "Выйти из полноэкранного режима")
+                      : Theme.tr("Full screen", "Во весь экран")
+                onClicked: { viewer.openPanel = ""; viewer.window.toggleFullScreen() }
+            }
+        }
+    }
+
+    PhotoEdits {
+        id: edits
+        objectName: "photoEdits"
+        onCopied: success => viewer.notify(success ? Theme.tr("Photo copied", "Фото скопировано")
+                                                   : Theme.tr("Couldn't copy photo", "Не удалось скопировать фото"))
+        onSaved: success => viewer.notify(success ? Theme.tr("Copy saved", "Копия сохранена")
+                                                  : Theme.tr("Couldn't save copy", "Не удалось сохранить копию"))
+    }
+    Loader {
+        id: editorLoader
+        objectName: "photoEditorLoader"
+        anchors.fill: parent
+        z: 3
+        active: false
+        sourceComponent: PhotoEditor {
+            frost: viewer.editorBackdrop
+            edits: viewer.editsController
+            onCloseRequested: {
+                editorLoader.active = false
+                viewer.editsController.discard()
+                viewer.forceActiveFocus()
+                viewer.showChrome()
+            }
+        }
+    }
+    readonly property PhotoEdits editsController: edits
+    Timer { id: noticeTimer; interval: 2200; onTriggered: viewer.notification = "" }
+    GlassPanel {
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: viewer.editing ? viewer.height - height - 18 : 58
+        z: 4
+        width: notice.implicitWidth + 26
+        height: 34
+        radius: 17
+        interactive: false
+        visible: viewer.notification.length > 0
+        Text {
+            id: notice
+            anchors.centerIn: parent
+            text: viewer.notification
+            color: Theme.text
+            font.family: Theme.uiFont
+            font.pixelSize: 13
         }
     }
 
@@ -588,7 +887,7 @@ FocusScope {
         height: 44
         Text {
             anchors.centerIn: parent
-            text: qsTr("Opening…")
+            text: Theme.tr("Opening…", "Открытие…")
             color: Theme.text
             font.family: Theme.uiFont
             font.pixelSize: 13
@@ -626,14 +925,14 @@ FocusScope {
             spacing: 8
             LabelButton {
                 width: 120
-                text: qsTr("Try again")
+                text: Theme.tr("Try again", "Повторить")
                 selected: true
                 visible: !viewer.video
                 onClicked: viewer.session.retry()
             }
             LabelButton {
                 width: 120
-                text: qsTr("Back")
+                text: Theme.tr("Back", "Назад")
                 onClicked: viewer.closeRequested()
             }
         }
