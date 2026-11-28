@@ -9,9 +9,16 @@
 #include "enhance.h"
 #include <QGuiApplication>
 #include <QOpenGLContext>
+#ifdef Q_OS_LINUX
+#include <QOpenGLFramebufferObject>
+#else
 #include <QOpenGLFunctions>
+#endif
+#include <QQuickOpenGLUtils>
 #include <QQuickWindow>
+#ifndef Q_OS_LINUX
 #include <rhi/qrhi.h>
+#endif
 #ifdef _WIN32
 #include <d3d11.h>
 #include <dxgi.h>
@@ -27,11 +34,11 @@ struct VideoEvents : QObject {
     QPointer<VideoSurface> item;
 };
 
-class VideoRenderer final : public QQuickRhiItemRenderer {
+class VideoRenderer final : public VideoItemRenderer {
 public:
     ~VideoRenderer() override { stop(); }
 
-    void synchronize(QQuickRhiItem *item) override
+    void synchronize(VideoItem *item) override
     {
         const auto &video = *static_cast<VideoSurface *>(item);
         if (player_ == video.player_)
@@ -41,6 +48,19 @@ public:
         events_ = video.events_;
     }
 
+#ifdef Q_OS_LINUX
+    void render() override
+    {
+        auto *fbo = framebufferObject();
+        if (!player_ || !fbo || failed_)
+            return;
+        QQuickOpenGLUtils::resetOpenGLState();
+        const auto size = fbo->size();
+        if (prepare(size))
+            player_->renderOpenGL(int(fbo->handle()), size.width(), size.height(), false);
+        QQuickOpenGLUtils::resetOpenGLState();
+    }
+#else
     void initialize(QRhiCommandBuffer *) override {}
 
     void render(QRhiCommandBuffer *commands) override
@@ -52,28 +72,7 @@ public:
             return;
         const auto texture = colorTexture()->nativeTexture().object;
         commands->beginExternal();
-        if (!attached_) {
-            attached_ = attach();
-            if (!attached_) {
-                failed_ = true;
-                auto events = events_;
-                QMetaObject::invokeMethod(events.get(), [events] {
-                    if (events->item)
-                        events->item->failed(VideoSurface::tr("Could not initialize video on this graphics backend."));
-                }, Qt::QueuedConnection);
-            } else {
-                player_->setUpdateCallback(frameAvailable, events_.get());
-            }
-        }
-        if (attached_) {
-            if (size != size_) {
-                size_ = size;
-                auto events = events_;
-                QMetaObject::invokeMethod(events.get(), [events, rtx = rtx_, size] {
-                    if (events->item)
-                        events->item->attached(rtx, size);
-                }, Qt::QueuedConnection);
-            }
+        if (prepare(size)) {
 #ifdef _WIN32
             if (d3d_) {
                 immediate_->ClearState();
@@ -82,6 +81,7 @@ public:
             } else
 #endif
             if (auto *context = QOpenGLContext::currentContext()) {
+                QQuickOpenGLUtils::resetOpenGLState();
                 auto *gl = context->functions();
                 GLuint fbo = 0;
                 gl->glGenFramebuffers(1, &fbo);
@@ -92,12 +92,40 @@ public:
                     player_->renderOpenGL(int(fbo), size.width(), size.height());
                 gl->glBindFramebuffer(GL_FRAMEBUFFER, 0);
                 gl->glDeleteFramebuffers(1, &fbo);
+                QQuickOpenGLUtils::resetOpenGLState();
             }
         }
         commands->endExternal();
     }
+#endif
 
 private:
+    bool prepare(const QSize &size)
+    {
+        if (!attached_) {
+            attached_ = attach();
+            if (!attached_) {
+                failed_ = true;
+                auto events = events_;
+                QMetaObject::invokeMethod(events.get(), [events] {
+                    if (events->item)
+                        events->item->failed(VideoSurface::tr("Could not initialize video on this graphics backend."));
+                }, Qt::QueuedConnection);
+                return false;
+            }
+            player_->setUpdateCallback(frameAvailable, events_.get());
+        }
+        if (size != size_) {
+            size_ = size;
+            auto events = events_;
+            QMetaObject::invokeMethod(events.get(), [events, rtx = rtx_, size] {
+                if (events->item)
+                    events->item->attached(rtx, size);
+            }, Qt::QueuedConnection);
+        }
+        return true;
+    }
+
     static void frameAvailable(void *data)
     {
         auto *events = static_cast<VideoEvents *>(data);
@@ -131,8 +159,12 @@ private:
         }
 #endif
         auto *context = QOpenGLContext::currentContext();
-        if (!context || rhi()->backend() != QRhi::OpenGLES2)
+        if (!context)
             return false;
+#ifndef Q_OS_LINUX
+        if (rhi()->backend() != QRhi::OpenGLES2)
+            return false;
+#endif
         void *display = nullptr;
 #if defined(Q_OS_LINUX) && QT_CONFIG(xcb)
         if (auto *x11 = qGuiApp->nativeInterface<QNativeInterface::QX11Application>())
@@ -164,11 +196,13 @@ private:
 };
 #endif
 
-VideoSurface::VideoSurface(QQuickItem *parent) : QQuickRhiItem(parent)
+VideoSurface::VideoSurface(QQuickItem *parent) : VideoItem(parent)
 {
+#ifndef Q_OS_LINUX
     // libmpv writes a single-sample, non-sRGB texture.
     setColorBufferFormat(TextureFormat::RGBA8);
     setAlphaBlending(false);
+#endif
     timer_.setInterval(150);
     connect(&timer_, &QTimer::timeout, this, &VideoSurface::poll);
     startupTimer_.setSingleShot(true);
@@ -319,7 +353,11 @@ void VideoSurface::seek(double seconds)
 #endif
 }
 
-QQuickRhiItemRenderer *VideoSurface::createRenderer()
+#ifdef Q_OS_LINUX
+VideoItemRenderer *VideoSurface::createRenderer() const
+#else
+VideoItemRenderer *VideoSurface::createRenderer()
+#endif
 {
 #ifdef VETRO_QT_HAS_VIDEO
     return new VideoRenderer;

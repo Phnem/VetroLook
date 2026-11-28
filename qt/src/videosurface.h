@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QtGlobal>
+#ifdef Q_OS_LINUX
+#include <QQuickFramebufferObject>
+#else
 #include <QQuickRhiItem>
+#endif
 #include <QTimer>
 #include <qqmlintegration.h>
 #include <memory>
@@ -12,7 +17,15 @@ class VideoPreview;
 class VideoRenderer;
 struct VideoEvents;
 
-class VideoSurface : public QQuickRhiItem {
+#ifdef Q_OS_LINUX
+using VideoItem = QQuickFramebufferObject;
+using VideoItemRenderer = QQuickFramebufferObject::Renderer;
+#else
+using VideoItem = QQuickRhiItem;
+using VideoItemRenderer = QQuickRhiItemRenderer;
+#endif
+
+class VideoSurface : public VideoItem {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QString source READ source WRITE setSource NOTIFY sourceChanged)
@@ -37,7 +50,11 @@ public:
     void setSource(const QString &path);
     Q_INVOKABLE void togglePlayback();
     Q_INVOKABLE void seek(double seconds);
-    QQuickRhiItemRenderer *createRenderer() override;
+#ifdef Q_OS_LINUX
+    VideoItemRenderer *createRenderer() const override;
+#else
+    VideoItemRenderer *createRenderer() override;
+#endif
 
 signals:
     void sourceChanged();

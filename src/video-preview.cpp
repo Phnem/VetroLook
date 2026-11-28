@@ -258,9 +258,9 @@ bool VideoPreview::renderD3D11(void *texture)
 #endif
 }
 
-bool VideoPreview::renderOpenGL(int fbo, int width, int height)
+bool VideoPreview::renderOpenGL(int fbo, int width, int height, bool flip)
 {
-    int noWait = 0, flipY = 1;
+    int noWait = 0, flipY = flip;
     mpv_opengl_fbo target{fbo, width, height, 0};
     mpv_render_param params[] = {{MPV_RENDER_PARAM_OPENGL_FBO, &target},
                                 {MPV_RENDER_PARAM_FLIP_Y, &flipY},

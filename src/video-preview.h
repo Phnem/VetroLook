@@ -38,7 +38,7 @@ public:
     bool attachOpenGL(ResolveGl resolve, void *context, void *display, bool wayland);
     void setUpdateCallback(Callback callback, void *context);
     bool renderD3D11(void *texture);
-    bool renderOpenGL(int fbo, int width, int height);
+    bool renderOpenGL(int fbo, int width, int height, bool flip = true);
     void detachRenderer();
 
 private:

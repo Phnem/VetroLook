@@ -80,13 +80,16 @@ if(VETRO_SHELL_WITH_ENGINE)
     add_vetro_engine()
     target_link_libraries(VetroLookQtShell PRIVATE vetro_engine)
     if(video_include)
-        find_package(Qt6GuiPrivate 6.12.0 EXACT REQUIRED)
-        target_link_libraries(VetroLookQtShell PRIVATE Qt6::GuiPrivate)
         target_compile_definitions(VetroLookQtShell PRIVATE VETRO_QT_HAS_VIDEO)
         if(WIN32)
+            find_package(Qt6GuiPrivate 6.12.0 EXACT REQUIRED)
+            target_link_libraries(VetroLookQtShell PRIVATE Qt6::GuiPrivate)
             add_custom_command(TARGET VetroLookQtShell POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     "${VETRO_QT_MPV_DIR}/libmpv-2.dll" "$<TARGET_FILE_DIR:VetroLookQtShell>")
+        else()
+            find_package(Qt6OpenGL 6.12.0 EXACT REQUIRED)
+            target_link_libraries(VetroLookQtShell PRIVATE Qt6::OpenGL)
         endif()
     endif()
     target_sources(VetroLookQtShell PRIVATE
