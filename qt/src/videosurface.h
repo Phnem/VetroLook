@@ -3,7 +3,7 @@
 
 #include <QtGlobal>
 #ifdef Q_OS_LINUX
-#include <QQuickFramebufferObject>
+#include "frameview.h"
 #else
 #include <QQuickRhiItem>
 #endif
@@ -18,14 +18,10 @@ class VideoRenderer;
 struct VideoEvents;
 
 #ifdef Q_OS_LINUX
-using VideoItem = QQuickFramebufferObject;
-using VideoItemRenderer = QQuickFramebufferObject::Renderer;
+class VideoSurface : public FrameView {
 #else
-using VideoItem = QQuickRhiItem;
-using VideoItemRenderer = QQuickRhiItemRenderer;
+class VideoSurface : public QQuickRhiItem {
 #endif
-
-class VideoSurface : public VideoItem {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QString source READ source WRITE setSource NOTIFY sourceChanged)
@@ -51,9 +47,10 @@ public:
     Q_INVOKABLE void togglePlayback();
     Q_INVOKABLE void seek(double seconds);
 #ifdef Q_OS_LINUX
-    VideoItemRenderer *createRenderer() const override;
+protected:
+    void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
 #else
-    VideoItemRenderer *createRenderer() override;
+    QQuickRhiItemRenderer *createRenderer() override;
 #endif
 
 signals:
@@ -65,6 +62,10 @@ private:
     void failed(const QString &message);
     void attached(bool rtx, const QSize &pixels);
     void poll();
+#ifdef Q_OS_LINUX
+    void softwareFrame();
+    QTimer frameTimer_;
+#endif
 
     std::shared_ptr<VideoEvents> events_;
     std::shared_ptr<VideoPreview> player_;

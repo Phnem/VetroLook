@@ -36,9 +36,11 @@ public:
 
     bool attachD3D11(void *device);
     bool attachOpenGL(ResolveGl resolve, void *context, void *display, bool wayland);
+    bool attachSoftware();
     void setUpdateCallback(Callback callback, void *context);
     bool renderD3D11(void *texture);
-    bool renderOpenGL(int fbo, int width, int height, bool flip = true);
+    bool renderOpenGL(int fbo, int width, int height);
+    bool renderSoftware(void *pixels, int width, int height, size_t stride);
     void detachRenderer();
 
 private:

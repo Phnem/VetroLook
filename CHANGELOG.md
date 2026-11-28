@@ -6,7 +6,7 @@
   side menu and viewer. Selected controls retain the saturated orange accent.
 - Added local video playback, pause and seeking through the shared libmpv engine.
   Windows renders through Direct3D 11 and requests RTX Video Super Resolution for
-  eligible SDR clips. Linux renders through OpenGL. Video output is SDR in this build.
+  eligible SDR clips. Linux uses software video output. Video output is SDR in this build.
 - Added Ctrl+O to open a local image or video from the system file dialog.
 - Enabled the same calibrated TinyNeXt Smart Gallery on Linux with ONNX Runtime.
 

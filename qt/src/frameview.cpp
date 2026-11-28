@@ -6,7 +6,7 @@
 
 namespace vetro {
 
-FrameView::FrameView(QQuickItem *parent) : QQuickItem(parent)
+FrameView::FrameView(QQuickItem *parent, bool mipmaps) : QQuickItem(parent), mipmaps_(mipmaps)
 {
     setFlag(ItemHasContents);
 }
@@ -32,11 +32,16 @@ QSGNode *FrameView::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
         node = window()->createImageNode();
         node->setOwnsTexture(true);
         node->setFiltering(QSGTexture::Linear);
-        node->setMipmapFiltering(QSGTexture::Linear);
+        node->setMipmapFiltering(mipmaps_ ? QSGTexture::Linear : QSGTexture::None);
         textureDirty_ = true;
     }
     if (textureDirty_) {
-        node->setTexture(window()->createTextureFromImage(image_, QQuickWindow::TextureHasMipmaps));
+        auto *previous = node->texture();
+        node->setOwnsTexture(false);
+        node->setTexture(window()->createTextureFromImage(
+            image_, mipmaps_ ? QQuickWindow::TextureHasMipmaps : QQuickWindow::CreateTextureOptions{}));
+        delete previous;
+        node->setOwnsTexture(true);
         textureDirty_ = false;
     }
     node->setRect(boundingRect());

@@ -142,7 +142,7 @@ std::shared_ptr<VideoPreview> VideoPreview::create(const std::filesystem::path &
 #ifdef _WIN32
         {"hwdec", "d3d11va"},
 #else
-        {"hwdec", "auto-safe"},
+        {"hwdec", "no"},
 #endif
     };
     for (const auto &option : options)
@@ -244,6 +244,13 @@ void VideoPreview::setUpdateCallback(Callback callback, void *context)
     data_->api.notify(data_->renderer, callback, context);
 }
 
+bool VideoPreview::attachSoftware()
+{
+    mpv_render_param params[] = {
+        {MPV_RENDER_PARAM_API_TYPE, const_cast<char *>(MPV_RENDER_API_TYPE_SW)}, {}};
+    return data_->api.attach(&data_->renderer, data_->player, params) >= 0;
+}
+
 bool VideoPreview::renderD3D11(void *texture)
 {
 #ifdef _WIN32
@@ -258,13 +265,24 @@ bool VideoPreview::renderD3D11(void *texture)
 #endif
 }
 
-bool VideoPreview::renderOpenGL(int fbo, int width, int height, bool flip)
+bool VideoPreview::renderOpenGL(int fbo, int width, int height)
 {
-    int noWait = 0, flipY = flip;
+    int noWait = 0, flipY = 1;
     mpv_opengl_fbo target{fbo, width, height, 0};
     mpv_render_param params[] = {{MPV_RENDER_PARAM_OPENGL_FBO, &target},
                                 {MPV_RENDER_PARAM_FLIP_Y, &flipY},
                                 {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &noWait}, {}};
+    return data_->api.render(data_->renderer, params) >= 0;
+}
+
+bool VideoPreview::renderSoftware(void *pixels, int width, int height, size_t stride)
+{
+    int noWait = 0;
+    int size[] = {width, height};
+    mpv_render_param params[] = {
+        {MPV_RENDER_PARAM_SW_SIZE, size}, {MPV_RENDER_PARAM_SW_FORMAT, const_cast<char *>("bgr0")},
+        {MPV_RENDER_PARAM_SW_STRIDE, &stride}, {MPV_RENDER_PARAM_SW_POINTER, pixels},
+        {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &noWait}, {}};
     return data_->api.render(data_->renderer, params) >= 0;
 }
 

@@ -87,9 +87,6 @@ if(VETRO_SHELL_WITH_ENGINE)
             add_custom_command(TARGET VetroLookQtShell POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     "${VETRO_QT_MPV_DIR}/libmpv-2.dll" "$<TARGET_FILE_DIR:VetroLookQtShell>")
-        else()
-            find_package(Qt6OpenGL 6.12.0 EXACT REQUIRED)
-            target_link_libraries(VetroLookQtShell PRIVATE Qt6::OpenGL)
         endif()
     endif()
     target_sources(VetroLookQtShell PRIVATE

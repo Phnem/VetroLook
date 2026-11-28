@@ -56,6 +56,7 @@ sh qt/scripts/build.sh run
 `QT_PREFIX=<префикс>` указывает другой Qt 6.12.0.
 
 Для видео нужен установленный `libmpv.so.2` (например, `libmpv2` в Ubuntu).
+В альфе Linux выводит видео программно с буфером до 1280 × 720.
 Для умной галереи передайте CMake `-DVETRO_ONNXRUNTIME_ROOT=<каталог SDK>`.
 Подходит CPU-пакет [Microsoft.ML.OnnxRuntime 1.22.0](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime/1.22.0).
 Для запуска нужна библиотека из этого пакета под её SONAME

@@ -3,20 +3,16 @@
 
 #include <QCoreApplication>
 #include <QPointer>
+#include <algorithm>
 
 #ifdef VETRO_QT_HAS_VIDEO
 #include "video-preview.h"
 #include "enhance.h"
-#include <QGuiApplication>
-#include <QOpenGLContext>
-#ifdef Q_OS_LINUX
-#include <QOpenGLFramebufferObject>
-#else
-#include <QOpenGLFunctions>
-#endif
-#include <QQuickOpenGLUtils>
 #include <QQuickWindow>
 #ifndef Q_OS_LINUX
+#include <QOpenGLContext>
+#include <QOpenGLFunctions>
+#include <QQuickOpenGLUtils>
 #include <rhi/qrhi.h>
 #endif
 #ifdef _WIN32
@@ -34,11 +30,12 @@ struct VideoEvents : QObject {
     QPointer<VideoSurface> item;
 };
 
-class VideoRenderer final : public VideoItemRenderer {
+#ifndef Q_OS_LINUX
+class VideoRenderer final : public QQuickRhiItemRenderer {
 public:
     ~VideoRenderer() override { stop(); }
 
-    void synchronize(VideoItem *item) override
+    void synchronize(QQuickRhiItem *item) override
     {
         const auto &video = *static_cast<VideoSurface *>(item);
         if (player_ == video.player_)
@@ -48,19 +45,6 @@ public:
         events_ = video.events_;
     }
 
-#ifdef Q_OS_LINUX
-    void render() override
-    {
-        auto *fbo = framebufferObject();
-        if (!player_ || !fbo || failed_)
-            return;
-        QQuickOpenGLUtils::resetOpenGLState();
-        const auto size = fbo->size();
-        if (prepare(size))
-            player_->renderOpenGL(int(fbo->handle()), size.width(), size.height(), false);
-        QQuickOpenGLUtils::resetOpenGLState();
-    }
-#else
     void initialize(QRhiCommandBuffer *) override {}
 
     void render(QRhiCommandBuffer *commands) override
@@ -97,8 +81,6 @@ public:
         }
         commands->endExternal();
     }
-#endif
-
 private:
     bool prepare(const QSize &size)
     {
@@ -161,16 +143,9 @@ private:
         auto *context = QOpenGLContext::currentContext();
         if (!context)
             return false;
-#ifndef Q_OS_LINUX
         if (rhi()->backend() != QRhi::OpenGLES2)
             return false;
-#endif
-        void *display = nullptr;
-#if defined(Q_OS_LINUX) && QT_CONFIG(xcb)
-        if (auto *x11 = qGuiApp->nativeInterface<QNativeInterface::QX11Application>())
-            display = x11->display();
-#endif
-        return player_->attachOpenGL(resolveGl, context, display, false);
+        return player_->attachOpenGL(resolveGl, context, nullptr, false);
     }
 
     void stop()
@@ -195,10 +170,20 @@ private:
 #endif
 };
 #endif
+#endif
 
-VideoSurface::VideoSurface(QQuickItem *parent) : VideoItem(parent)
+VideoSurface::VideoSurface(QQuickItem *parent)
+#ifdef Q_OS_LINUX
+    : FrameView(parent, false)
+#else
+    : QQuickRhiItem(parent)
+#endif
 {
-#ifndef Q_OS_LINUX
+#ifdef Q_OS_LINUX
+    frameTimer_.setSingleShot(true);
+    frameTimer_.setInterval(16);
+    connect(&frameTimer_, &QTimer::timeout, this, &VideoSurface::softwareFrame);
+#else
     // libmpv writes a single-sample, non-sRGB texture.
     setColorBufferFormat(TextureFormat::RGBA8);
     setAlphaBlending(false);
@@ -217,6 +202,10 @@ VideoSurface::~VideoSurface()
 #ifdef VETRO_QT_HAS_VIDEO
     if (events_)
         events_->item.clear();
+#ifdef Q_OS_LINUX
+    if (player_)
+        player_->detachRenderer();
+#endif
 #endif
 }
 
@@ -226,6 +215,14 @@ void VideoSurface::setSource(const QString &path)
         return;
     timer_.stop();
     startupTimer_.stop();
+#ifdef Q_OS_LINUX
+    frameTimer_.stop();
+    setImage({});
+#if defined(VETRO_QT_HAS_VIDEO)
+    if (player_)
+        player_->detachRenderer();
+#endif
+#endif
     source_ = path;
     error_.clear();
     player_.reset();
@@ -255,6 +252,20 @@ void VideoSurface::setSource(const QString &path)
             });
             events_->item = this;
             startupTimer_.start();
+#ifdef Q_OS_LINUX
+            if (player_->attachSoftware()) {
+                player_->setUpdateCallback([](void *context) {
+                    auto *events = static_cast<VideoEvents *>(context);
+                    QMetaObject::invokeMethod(events, [events] {
+                        if (events->item && !events->item->frameTimer_.isActive())
+                            events->item->frameTimer_.start();
+                    }, Qt::QueuedConnection);
+                }, events_.get());
+                attached(false, {});
+            } else {
+                failed(tr("Could not initialize software video output."));
+            }
+#endif
         } else {
             error_ = QString::fromStdString(error);
         }
@@ -354,10 +365,35 @@ void VideoSurface::seek(double seconds)
 }
 
 #ifdef Q_OS_LINUX
-VideoItemRenderer *VideoSurface::createRenderer() const
-#else
-VideoItemRenderer *VideoSurface::createRenderer()
+void VideoSurface::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry)
+{
+    FrameView::geometryChange(newGeometry, oldGeometry);
+    if (opened_ && !frameTimer_.isActive())
+        frameTimer_.start();
+}
+
+void VideoSurface::softwareFrame()
+{
+#ifdef VETRO_QT_HAS_VIDEO
+    if (!player_ || !opened_ || width() < 1 || height() < 1)
+        return;
+    QSize size{int(width()), int(height())};
+    if (size.width() > 1280 || size.height() > 720)
+        size.scale(1280, 720, Qt::KeepAspectRatio);
+    if (size.isEmpty())
+        return;
+    QImage frame(size, QImage::Format_RGB32);
+    if (frame.isNull() || !player_->renderSoftware(frame.bits(), size.width(), size.height(), size_t(frame.bytesPerLine())))
+        return;
+    // bgr0 leaves the top byte unspecified; Qt's RGB32 requires opaque pixels.
+    auto *pixels = reinterpret_cast<quint32 *>(frame.bits());
+    for (qsizetype i = 0; i < frame.sizeInBytes() / 4; ++i)
+        pixels[i] |= 0xff000000u;
+    setImage(frame);
 #endif
+}
+#else
+QQuickRhiItemRenderer *VideoSurface::createRenderer()
 {
 #ifdef VETRO_QT_HAS_VIDEO
     return new VideoRenderer;
@@ -365,5 +401,6 @@ VideoItemRenderer *VideoSurface::createRenderer()
     return nullptr;
 #endif
 }
+#endif
 
 } // namespace vetro

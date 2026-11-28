@@ -7,15 +7,14 @@
 namespace vetro {
 
 // The surface a decoded frame is shown on. It stretches the image over its own
-// rectangle; fitting, zoom and rotation belong to the QML around it. Video will
-// need a different item that wraps the playback engine's texture.
+// rectangle; fitting, zoom and rotation belong to the QML around it.
 class FrameView : public QQuickItem {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QImage image READ image WRITE setImage NOTIFY imageChanged)
 
 public:
-    explicit FrameView(QQuickItem *parent = nullptr);
+    explicit FrameView(QQuickItem *parent = nullptr, bool mipmaps = true);
 
     QImage image() const { return image_; }
     void setImage(const QImage &image);
@@ -30,6 +29,7 @@ protected:
 
 private:
     QImage image_;
+    bool mipmaps_;
     bool textureDirty_ = true;
 };
 
