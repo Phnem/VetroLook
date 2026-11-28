@@ -1,0 +1,278 @@
+// Vetro Look, GPL-3.0-or-later.
+#include "video-preview.h"
+
+#include <mpv/client.h>
+#include <mpv/render_gl.h>
+#ifdef _WIN32
+#include <mpv/render_d3d11.h>
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
+#include <array>
+#include <cstdio>
+#include <utility>
+
+namespace vetro {
+namespace {
+
+struct Api {
+#ifdef _WIN32
+    using Module = HMODULE;
+#else
+    using Module = void *;
+#endif
+    Module module = nullptr;
+    decltype(&mpv_create) create = nullptr;
+    decltype(&mpv_initialize) initialize = nullptr;
+    decltype(&mpv_terminate_destroy) destroy = nullptr;
+    decltype(&mpv_set_option_string) option = nullptr;
+    decltype(&mpv_command) command = nullptr;
+    decltype(&mpv_set_property) set = nullptr;
+    decltype(&mpv_get_property) get = nullptr;
+    decltype(&mpv_wait_event) wait = nullptr;
+    decltype(&mpv_error_string) error = nullptr;
+    decltype(&mpv_client_api_version) version = nullptr;
+    decltype(&mpv_get_property_string) string = nullptr;
+    decltype(&mpv_free) free = nullptr;
+    decltype(&mpv_render_context_create) attach = nullptr;
+    decltype(&mpv_render_context_set_update_callback) notify = nullptr;
+    decltype(&mpv_render_context_render) render = nullptr;
+    decltype(&mpv_render_context_free) detach = nullptr;
+
+    explicit Api(const std::filesystem::path &directory)
+    {
+#ifdef _WIN32
+        module = LoadLibraryExW((directory / L"libmpv-2.dll").c_str(), nullptr,
+                                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+#else
+        module = dlopen((directory / "libmpv.so.2").c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (!module)
+            module = dlopen("libmpv.so.2", RTLD_NOW | RTLD_LOCAL);
+#endif
+    }
+
+    ~Api()
+    {
+        if (module) {
+#ifdef _WIN32
+            FreeLibrary(module);
+#else
+            dlclose(module);
+#endif
+        }
+    }
+
+    template <typename Function>
+    bool bind(Function &function, const char *name)
+    {
+#ifdef _WIN32
+        function = reinterpret_cast<Function>(GetProcAddress(module, name));
+#else
+        function = reinterpret_cast<Function>(dlsym(module, name));
+#endif
+        return function != nullptr;
+    }
+
+    bool load()
+    {
+        return module && bind(create, "mpv_create") && bind(initialize, "mpv_initialize") &&
+               bind(destroy, "mpv_terminate_destroy") && bind(option, "mpv_set_option_string") &&
+               bind(command, "mpv_command") && bind(set, "mpv_set_property") && bind(get, "mpv_get_property") &&
+               bind(wait, "mpv_wait_event") && bind(error, "mpv_error_string") &&
+               bind(version, "mpv_client_api_version") && bind(string, "mpv_get_property_string") &&
+               bind(free, "mpv_free") && bind(attach, "mpv_render_context_create") &&
+               bind(notify, "mpv_render_context_set_update_callback") &&
+               bind(render, "mpv_render_context_render") && bind(detach, "mpv_render_context_free");
+    }
+};
+
+} // namespace
+
+struct VideoPreview::Data {
+    explicit Data(const std::filesystem::path &directory) : api(directory) {}
+    Api api;
+    mpv_handle *player = nullptr;
+    mpv_render_context *renderer = nullptr;
+    State state;
+
+    ~Data()
+    {
+        if (player)
+            api.destroy(player);
+    }
+
+    std::string property(const char *name)
+    {
+        char *value = api.string(player, name);
+        if (!value)
+            return {};
+        std::string result(value);
+        api.free(value);
+        return result;
+    }
+};
+
+VideoPreview::VideoPreview(std::unique_ptr<Data> data) : data_(std::move(data)) {}
+VideoPreview::~VideoPreview() = default;
+
+std::shared_ptr<VideoPreview> VideoPreview::create(const std::filesystem::path &directory, std::string &error)
+{
+    auto data = std::make_unique<Data>(directory);
+    if (!data->api.load()) {
+        error = "The libmpv runtime could not be loaded.";
+        return {};
+    }
+#ifdef _WIN32
+    if (data->api.version() < ((2UL << 16) | 6)) {
+        error = "Video on Windows requires libmpv client API 2.6 or newer.";
+        return {};
+    }
+#endif
+    data->player = data->api.create();
+    if (!data->player) {
+        error = "The video player could not be created.";
+        return {};
+    }
+    const char *options[][2] = {
+        {"vo", "libmpv"}, {"config", "no"}, {"terminal", "no"}, {"osc", "no"},
+        {"idle", "yes"}, {"keep-open", "yes"}, {"input-default-bindings", "no"},
+        {"input-media-keys", "no"}, {"ytdl", "no"}, {"sub-auto", "fuzzy"},
+#ifdef _WIN32
+        {"hwdec", "d3d11va"},
+#else
+        {"hwdec", "auto-safe"},
+#endif
+    };
+    for (const auto &option : options)
+        data->api.option(data->player, option[0], option[1]);
+    const int result = data->api.initialize(data->player);
+    if (result < 0) {
+        error = data->api.error(result);
+        return {};
+    }
+    return std::shared_ptr<VideoPreview>(new VideoPreview(std::move(data)));
+}
+
+bool VideoPreview::open(const std::string &path)
+{
+    const char *args[] = {"loadfile", path.c_str(), "replace", nullptr};
+    return data_->api.command(data_->player, args) >= 0;
+}
+
+void VideoPreview::setPaused(bool paused)
+{
+    int flag = paused;
+    data_->api.set(data_->player, "pause", MPV_FORMAT_FLAG, &flag);
+}
+
+void VideoPreview::seek(double seconds)
+{
+    data_->api.set(data_->player, "time-pos", MPV_FORMAT_DOUBLE, &seconds);
+}
+
+VideoPreview::State VideoPreview::poll()
+{
+    auto &d = *data_;
+    auto &s = d.state;
+    for (const mpv_event *event; (event = d.api.wait(d.player, 0))->event_id != MPV_EVENT_NONE;) {
+        if (event->event_id == MPV_EVENT_FILE_LOADED)
+            s.loaded = true;
+        if (event->event_id == MPV_EVENT_END_FILE && event->data) {
+            const auto *end = static_cast<const mpv_event_end_file *>(event->data);
+            if (end->reason == MPV_END_FILE_REASON_ERROR)
+                s.error = d.api.error(end->error);
+        }
+    }
+    int paused = 0;
+    int64_t width = 0, height = 0;
+    d.api.get(d.player, "pause", MPV_FORMAT_FLAG, &paused);
+    d.api.get(d.player, "time-pos", MPV_FORMAT_DOUBLE, &s.position);
+    d.api.get(d.player, "duration", MPV_FORMAT_DOUBLE, &s.duration);
+    d.api.get(d.player, "video-params/w", MPV_FORMAT_INT64, &width);
+    d.api.get(d.player, "video-params/h", MPV_FORMAT_INT64, &height);
+    s.paused = paused;
+    s.width = int(width);
+    s.height = int(height);
+#ifdef _WIN32
+    s.d3d11Decode = d.property("hwdec-current") == "d3d11va";
+    const auto gamma = d.property("video-params/gamma");
+    s.hdr = gamma == "pq" || gamma == "hlg";
+#endif
+    return s;
+}
+
+bool VideoPreview::setSuperResolution(double scale)
+{
+    char filter[64];
+    // Scale comes from the original quarter-step enhancement policy.
+    const auto steps = int(scale * 4);
+    std::snprintf(filter, sizeof(filter), "@vetro-vsr:d3d11vpp=scaling-mode=nvidia:scale=%d.%02d",
+                  steps / 4, steps % 4 * 25);
+    const char *enable[] = {"vf", "add", filter, nullptr};
+    const char *disable[] = {"vf", "remove", "@vetro-vsr", nullptr};
+    return data_->api.command(data_->player, scale > 1 ? enable : disable) >= 0;
+}
+
+bool VideoPreview::attachD3D11(void *device)
+{
+#ifdef _WIN32
+    mpv_d3d11_init_params init{device};
+    mpv_render_param params[] = {{MPV_RENDER_PARAM_API_TYPE, const_cast<char *>(MPV_RENDER_API_TYPE_D3D11)},
+                                {MPV_RENDER_PARAM_D3D11_INIT_PARAMS, &init}, {}};
+    return data_->api.attach(&data_->renderer, data_->player, params) >= 0;
+#else
+    (void)device;
+    return false;
+#endif
+}
+
+bool VideoPreview::attachOpenGL(ResolveGl resolve, void *context, void *display, bool wayland)
+{
+    mpv_opengl_init_params init{resolve, context};
+    mpv_render_param params[] = {
+        {MPV_RENDER_PARAM_API_TYPE, const_cast<char *>(MPV_RENDER_API_TYPE_OPENGL)},
+        {MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &init},
+        display ? mpv_render_param{wayland ? MPV_RENDER_PARAM_WL_DISPLAY : MPV_RENDER_PARAM_X11_DISPLAY, display}
+                : mpv_render_param{}, {}};
+    return data_->api.attach(&data_->renderer, data_->player, params) >= 0;
+}
+
+void VideoPreview::setUpdateCallback(Callback callback, void *context)
+{
+    data_->api.notify(data_->renderer, callback, context);
+}
+
+bool VideoPreview::renderD3D11(void *texture)
+{
+#ifdef _WIN32
+    int noWait = 0;
+    mpv_d3d11_fbo fbo{texture};
+    mpv_render_param params[] = {{MPV_RENDER_PARAM_D3D11_FBO, &fbo},
+                                {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &noWait}, {}};
+    return data_->api.render(data_->renderer, params) >= 0;
+#else
+    (void)texture;
+    return false;
+#endif
+}
+
+bool VideoPreview::renderOpenGL(int fbo, int width, int height)
+{
+    int noWait = 0;
+    mpv_opengl_fbo target{fbo, width, height, 0};
+    mpv_render_param params[] = {{MPV_RENDER_PARAM_OPENGL_FBO, &target},
+                                {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &noWait}, {}};
+    return data_->api.render(data_->renderer, params) >= 0;
+}
+
+void VideoPreview::detachRenderer()
+{
+    if (data_->renderer) {
+        setUpdateCallback(nullptr, nullptr);
+        data_->api.detach(std::exchange(data_->renderer, nullptr));
+    }
+}
+
+} // namespace vetro

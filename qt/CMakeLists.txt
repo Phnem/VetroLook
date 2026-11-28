@@ -48,14 +48,47 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../src/image-files.h")
 endif()
 option(VETRO_SHELL_WITH_ENGINE "Link the Qt-free Vetro media engine" ${engine_available})
 if(VETRO_SHELL_WITH_ENGINE)
+    set(VETRO_QT_MPV_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/mpv-0.42"
+        CACHE PATH "libmpv 0.42+ SDK for the Windows Qt viewer")
+    if(WIN32)
+        set(video_include "${VETRO_QT_MPV_DIR}/include")
+        if(NOT EXISTS "${video_include}/mpv/render_d3d11.h" OR
+           NOT EXISTS "${VETRO_QT_MPV_DIR}/libmpv-2.dll")
+            set(video_include "")
+        endif()
+    else()
+        set(video_include "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/mpv/include")
+        set(VETRO_ONNXRUNTIME_ROOT "" CACHE PATH "ONNX Runtime SDK for Smart Gallery on Linux")
+        if(VETRO_ONNXRUNTIME_ROOT)
+            find_path(onnx_include onnxruntime_cxx_api.h
+                PATHS "${VETRO_ONNXRUNTIME_ROOT}/include" "${VETRO_ONNXRUNTIME_ROOT}/build/native/include"
+                REQUIRED NO_DEFAULT_PATH)
+            find_library(onnx_library onnxruntime
+                PATHS "${VETRO_ONNXRUNTIME_ROOT}/lib" "${VETRO_ONNXRUNTIME_ROOT}/runtimes/linux-x64/native"
+                REQUIRED NO_DEFAULT_PATH)
+        endif()
+    endif()
     function(add_vetro_engine)
         set(VETRO_ENGINE_ONLY ON)
+        set(VETRO_ENGINE_VIDEO_INCLUDE "${video_include}")
+        set(VETRO_ENGINE_ONNX_INCLUDE "${onnx_include}")
+        set(VETRO_ENGINE_ONNX_LIBRARY "${onnx_library}")
         set(BUILD_TESTING OFF)
         set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
         add_subdirectory(".." vetro-engine EXCLUDE_FROM_ALL)
     endfunction()
     add_vetro_engine()
     target_link_libraries(VetroLookQtShell PRIVATE vetro_engine)
+    if(video_include)
+        find_package(Qt6GuiPrivate 6.12.0 EXACT REQUIRED)
+        target_link_libraries(VetroLookQtShell PRIVATE Qt6::GuiPrivate)
+        target_compile_definitions(VetroLookQtShell PRIVATE VETRO_QT_HAS_VIDEO)
+        if(WIN32)
+            add_custom_command(TARGET VetroLookQtShell POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${VETRO_QT_MPV_DIR}/libmpv-2.dll" "$<TARGET_FILE_DIR:VetroLookQtShell>")
+        endif()
+    endif()
     target_sources(VetroLookQtShell PRIVATE
         src/engine/enginebackend.cpp src/engine/enginebackend.h
         src/engine/thumbcache.cpp src/engine/thumbcache.h
@@ -67,6 +100,10 @@ if(VETRO_SHELL_WITH_ENGINE)
         set_source_files_properties(src/engine/smartmodel-win.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
         target_link_libraries(VetroLookQtShell PRIVATE windowsapp)
         target_compile_definitions(VetroLookQtShell PRIVATE NOMINMAX)
+    elseif(onnx_library)
+        target_sources(VetroLookQtShell PRIVATE src/engine/smartmodel-linux.cpp)
+        target_compile_definitions(VetroLookQtShell PRIVATE VETRO_QT_HAS_ONNX)
+        set_target_properties(VetroLookQtShell PROPERTIES INSTALL_RPATH "$ORIGIN/lib")
     endif()
     target_include_directories(VetroLookQtShell PRIVATE src/engine)
     target_compile_definitions(VetroLookQtShell PRIVATE VETRO_SHELL_WITH_ENGINE)
@@ -88,7 +125,7 @@ qt_add_qml_module(VetroLookQtShell
     URI VetroLook.Shell
     VERSION 1.0
     QML_FILES ${QML_FILES}
-    SOURCES ${SESSION_SOURCES} src/frameview.cpp src/frameview.h
+    SOURCES ${SESSION_SOURCES} src/frameview.cpp src/frameview.h src/videosurface.cpp src/videosurface.h
 )
 target_include_directories(VetroLookQtShell PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 

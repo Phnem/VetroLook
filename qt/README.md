@@ -32,6 +32,14 @@ powershell -ExecutionPolicy Bypass -File qt\scripts\build.ps1 -Run
 CMake берётся из `PATH` или из установки Visual Studio. Готовый Qt можно
 указать через `-Qt <префикс>`.
 
+Для видео скачайте официальный
+[libmpv 0.42.0 x64 GPL](https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.0-x86_64-w64-mingw32-gpl.zip),
+распакуйте архив и передайте CMake `-DVETRO_QT_MPV_DIR=<каталог архива>`.
+В каталоге должны быть `include/mpv/render_d3d11.h` и `libmpv-2.dll`.
+SHA-256 архива — `b99e0d183024ae479d1b36a93fa262c0297dfb025b99715b98da377ffb6c2913`.
+Сборка автоматически копирует DLL к приложению. RTX VSR использует
+Direct3D 11 и включается автоматически для подходящих SDR-видео на NVIDIA RTX.
+
 ### Linux (GCC, CMake ≥ 3.25, Ninja)
 
 Пакеты Ubuntu 24.04: `libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0
@@ -47,20 +55,29 @@ sh qt/scripts/build.sh run
 
 `QT_PREFIX=<префикс>` указывает другой Qt 6.12.0.
 
+Для видео нужен установленный `libmpv.so.2` (например, `libmpv2` в Ubuntu).
+Для умной галереи передайте CMake `-DVETRO_ONNXRUNTIME_ROOT=<каталог SDK>`.
+Подходит CPU-пакет [Microsoft.ML.OnnxRuntime 1.22.0](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime/1.22.0).
+Для запуска нужна библиотека из этого пакета под её SONAME
+`libonnxruntime.so.1` в пути загрузчика. Модель и файлы политики
+лежат в `models/` рядом с приложением или в каталоге `VETRO_MODELS`.
+
 Ключи приложения: `--light`, `--assets <число>`, `--smoke`,
 `--screenshots <каталог>` (вместе с `--smoke`).
 
 ### Реальные файлы
 
-Запустите оболочку с `--folder <каталог>`. Каталог читается на одном уровне.
-Фотографии открываются из сетки по Enter, Space или двойному щелчку.
-Открытие без аргументов запускает синтетическую галерею.
+Укажите папку через боковое меню или `--folder <каталог>`. Приложение
+показывает корневую папку сразу и добавляет вложенные по мере сканирования.
+Ctrl+O открывает системный диалог выбора файла. Без аргументов приложение
+открывает сохранённую папку или системную папку «Изображения».
+Используйте `--demo` для синтетической галереи.
 
 Windows с SDK из `qt/build/sdk/windows`:
 
 ```powershell
 $env:PATH = "$(Resolve-Path qt/build/sdk/windows/bin);$env:PATH"
-& qt/build/windows/Release/VetroLookQtShell.exe --folder "D:/Photos"
+& qt/build/windows/Release/VetroLook.exe --folder "D:/Photos"
 ```
 
 Linux:
@@ -85,7 +102,7 @@ sh qt/scripts/build.sh run --folder /path/to/photos
 `NOTE`. Без экрана на Linux:
 
 ```sh
-xvfb-run -a -s "-screen 0 1920x1080x24" qt/build/linux/VetroLookQtShell --smoke
+xvfb-run -a -s "-screen 0 1920x1080x24" qt/build/linux/vetrolook --smoke
 ```
 
 Размытие проверяется по пикселям: на клетчатом кадре разброс яркости под

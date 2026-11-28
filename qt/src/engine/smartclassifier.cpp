@@ -27,12 +27,10 @@
 
 namespace vetro {
 
-#ifndef _WIN32
-// Windows ML is the only runtime wired up so far; other systems keep every
-// image visible, as 2.4.1 did without a model.
+#if !defined(_WIN32) && !defined(VETRO_QT_HAS_ONNX)
 std::unique_ptr<SmartModel> SmartModel::open(const std::filesystem::path &, std::string &error)
 {
-    error = "Smart Gallery needs Windows ML in this build";
+    error = "Smart Gallery requires ONNX Runtime in this build";
     return nullptr;
 }
 #endif

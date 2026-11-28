@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.0.0-alpha.2 — 2026-11-28 (pre-release)
+
+- Restored the live Tokyo Glass material in the library dock, popovers, window controls,
+  side menu and viewer. Selected controls retain the saturated orange accent.
+- Added local video playback, pause and seeking through the shared libmpv engine.
+  Windows renders through Direct3D 11 and requests RTX Video Super Resolution for
+  eligible SDR clips. Linux renders through OpenGL. Video output is SDR in this build.
+- Added Ctrl+O to open a local image or video from the system file dialog.
+- Enabled the same calibrated TinyNeXt Smart Gallery on Linux with ONNX Runtime.
+
 ## 3.0.0-alpha — 2026-11-28 (pre-release)
 
 The first public build of the Qt Quick rewrite (Windows; Linux builds from source). It replaces the Win32 interface of 2.4 and is not yet feature complete: there is no video playback, so RTX Video Super Resolution is absent too, and there is no installer.

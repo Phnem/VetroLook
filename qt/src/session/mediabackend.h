@@ -21,6 +21,7 @@ struct AssetInfo {
     QString extension;  // Lower case, without the dot.
     qint64 size = 0;      // Bytes.
     qint64 modified = 0;  // Milliseconds since the epoch, UTC.
+    QString videoPath;    // Native local file, only for catalogued videos.
 };
 
 // Interface shared by the synthetic gallery and the real file backend.

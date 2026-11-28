@@ -19,6 +19,7 @@ public:
     static QString savedRoot();
 
     Q_INVOKABLE void openLibrary(const QUrl &folder);
+    Q_INVOKABLE void openFile(const QUrl &file);
 };
 
 }  // namespace vetro

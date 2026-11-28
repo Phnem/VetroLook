@@ -20,6 +20,7 @@
 #ifdef VETRO_SHELL_WITH_ENGINE
 #include "enginebackend.h"
 #include "frameview.h"
+#include "videosurface.h"
 #include <QFile>
 #include <QQuickImageProvider>
 #include <QQuickWindow>
@@ -239,6 +240,55 @@ int benchThumbnails(QQmlApplicationEngine &engine, vetro::EngineBackend &backend
 }  // namespace
 #endif
 
+#ifdef VETRO_QT_HAS_VIDEO
+namespace {
+
+int checkVideo(QQuickWindow *window)
+{
+    const auto waitFor = [](auto condition) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!condition() && timer.elapsed() < 12000)
+            QTest::qWait(40);
+        return condition();
+    };
+    auto *surface = window ? window->findChild<vetro::VideoSurface *>(QStringLiteral("videoSurface")) : nullptr;
+    if (!surface || !QTest::qWaitForWindowExposed(window) ||
+        !waitFor([&] { return surface->position() > .25 || !surface->errorText().isEmpty(); }) ||
+        !surface->errorText().isEmpty() || surface->duration() < 2) {
+        qCritical() << "Video playback did not start:" << (surface ? surface->errorText() : QString());
+        return 1;
+    }
+    const QImage image = window->grabWindow();
+    int darkest = 255, brightest = 0;
+    for (int x = image.width() / 5; x < image.width() * 4 / 5; x += 8) {
+        const int brightness = qGray(image.pixel(x, image.height() / 2));
+        darkest = std::min(darkest, brightness);
+        brightest = std::max(brightest, brightness);
+    }
+    if (brightest - darkest < 60) {
+        qCritical() << "Video presentation did not contain the expected test pattern.";
+        return 1;
+    }
+    surface->togglePlayback();
+    if (!waitFor([&] { return surface->paused(); })) {
+        qCritical() << "The player did not pause.";
+        return 1;
+    }
+    const double target = surface->duration() * .7;
+    surface->seek(target);
+    if (!waitFor([&] { return qAbs(surface->position() - target) < .15; })) {
+        qCritical() << "The player did not seek to" << target;
+        return 1;
+    }
+    qInfo() << "Presented, paused and sought test video. D3D11 decode" << surface->hardwareDecoding()
+            << "RTX VSR filter accepted" << surface->superResolutionRequested();
+    return 0;
+}
+
+}
+#endif
+
 int main(int argc, char *argv[])
 {
 #ifdef _WIN32
@@ -252,7 +302,7 @@ int main(int argc, char *argv[])
     // Caches and Smart Gallery decisions live in %LOCALAPPDATA%\VetroLook, as in 2.4.1.
     QCoreApplication::setOrganizationName(QString());
     QCoreApplication::setApplicationName(QStringLiteral("VetroLook"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("3.0.0-alpha"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("3.0.0-alpha.2"));
     QGuiApplication::setApplicationDisplayName(QStringLiteral("Vetro Look"));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
@@ -274,6 +324,11 @@ int main(int argc, char *argv[])
                                            QStringLiteral("With --capture: sort, filter, search, folders or menu."),
                                            QStringLiteral("action"));
     parser.addOptions({smoke, shots, light, assets, demoOption, capture, captureScript});
+#ifdef VETRO_QT_HAS_VIDEO
+    const QCommandLineOption videoSmoke(QStringLiteral("video-smoke"),
+                                        QStringLiteral("Verify a local test-pattern video and exit."));
+    parser.addOption(videoSmoke);
+#endif
     parser.addPositionalArgument(QStringLiteral("path"), QStringLiteral("A photo or a folder to open."));
 #ifdef VETRO_SHELL_WITH_ENGINE
     const QCommandLineOption folder(QStringLiteral("folder"), QStringLiteral("Open a local photo folder."),
@@ -344,6 +399,12 @@ int main(int argc, char *argv[])
     engine.setInitialProperties({{QStringLiteral("session"), QVariant::fromValue(&session)},
                                  {QStringLiteral("gallery"), QVariant::fromValue(&gallery)},
                                  {QStringLiteral("folders"), QVariant::fromValue(&folders)},
+#ifdef VETRO_SHELL_WITH_ENGINE
+                                 {QStringLiteral("canOpenFiles"), !parser.isSet(smoke)},
+#endif
+#ifdef VETRO_QT_HAS_VIDEO
+                                 {QStringLiteral("canPlayVideo"), true},
+#endif
                                  {QStringLiteral("usePreferences"), !parser.isSet(smoke) && !parser.isSet(capture)},
                                  {QStringLiteral("startLight"), parser.isSet(light)}});
 
@@ -404,6 +465,10 @@ int main(int argc, char *argv[])
 #ifdef VETRO_SHELL_WITH_ENGINE
     if (engineBackend && !engineBackend->initialId().isEmpty())
         session.open(engineBackend->initialId());
+#ifdef VETRO_QT_HAS_VIDEO
+    if (parser.isSet(videoSmoke))
+        return checkVideo(window);
+#endif
     if (parser.isSet(smartReport) && engineBackend)
         return reportSmart(*engineBackend, parser.value(smartReport).toInt());
     if (parser.isSet(thumbBench) && engineBackend)

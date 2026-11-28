@@ -211,6 +211,11 @@ FocusScope {
                     source: cell.thumbnail
                     sourceSize: Qt.size(384, 336)
                 }
+                Icon {
+                    anchors.centerIn: tile
+                    name: "play"
+                    visible: cell.thumbnail.toString().length === 0
+                }
                 Rectangle {
                     width: tile.width
                     height: tile.height

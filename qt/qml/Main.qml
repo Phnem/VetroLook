@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Dialogs
 import QtCore
 import VetroLook.Shell
 
@@ -9,6 +10,8 @@ Window {
     required property FolderModel folders
     property bool startLight: false
     property bool usePreferences: true
+    property bool canOpenFiles: false
+    property bool canPlayVideo: false
     readonly property bool floating: visibility === Window.Windowed
     readonly property bool viewing: session.state !== ViewerSession.Closed
     readonly property real cornerRadius: floating && GraphicsInfo.api !== GraphicsInfo.Software ? 26 : 0
@@ -73,6 +76,19 @@ Window {
     Shortcut {
         sequence: "Ctrl+T"
         onActivated: Theme.light = !Theme.light
+    }
+    Shortcut {
+        sequences: [StandardKey.Open]
+        enabled: window.canOpenFiles
+        onActivated: files.open()
+    }
+    FileDialog {
+        id: files
+        title: Theme.tr("Open media file", "Открыть медиафайл")
+        nameFilters: window.canPlayVideo
+            ? [Theme.tr("Media files", "Медиафайлы") + " (*.jpg *.jpeg *.jfif *.png *.gif *.mp4 *.mov *.mkv *.webm *.avi *.wmv *.m4v *.ogv *.mpeg *.mpg *.ts *.m2ts *.flv *.mxf)"]
+            : [Theme.tr("Images", "Изображения") + " (*.jpg *.jpeg *.jfif *.png *.gif)"]
+        onAccepted: libraryControl.openFile(selectedFile)
     }
     Shortcut {
         sequence: "F11"

@@ -3,6 +3,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
 #include <QProcess>
 #include <QSettings>
 #include <QStandardPaths>
@@ -36,6 +37,14 @@ void LibraryControl::openLibrary(const QUrl &folder)
         store.sync();
     }
     if (QProcess::startDetached(QCoreApplication::applicationFilePath(), {QDir::toNativeSeparators(path)}))
+        QCoreApplication::quit();
+}
+
+void LibraryControl::openFile(const QUrl &file)
+{
+    const QString path = file.toLocalFile();
+    if (QFileInfo(path).isFile() &&
+        QProcess::startDetached(QCoreApplication::applicationFilePath(), {QDir::toNativeSeparators(path)}))
         QCoreApplication::quit();
 }
 

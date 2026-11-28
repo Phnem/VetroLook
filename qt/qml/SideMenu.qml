@@ -71,7 +71,7 @@ Item {
                         font.weight: Font.Bold
                     }
                     Text {
-                        text: "3.0.0 Alpha"
+                        text: Qt.application.version
                         color: Theme.accent
                         font.family: Theme.uiFont
                         font.pixelSize: 12

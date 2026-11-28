@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "enginebackend.h"
 #include "image-files.h"
+#include "media.h"
 #include "smartclassifier.h"
 #include "thumbcache.h"
 
@@ -78,6 +79,28 @@ ScanEntry entryFor(const std::filesystem::path &path)
     if (!error)
         entry.modified = millisecondsOf(time);
     return entry;
+}
+
+bool videoFile(const std::filesystem::path &path)
+{
+#ifdef VETRO_QT_HAS_VIDEO
+    return KindFromExtension(path) == MediaKind::Video;
+#else
+    (void)path;
+    return false;
+#endif
+}
+
+std::vector<std::filesystem::path> listAssets(const std::filesystem::path &folder, std::error_code &error)
+{
+    std::vector<std::filesystem::path> paths;
+    for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+        std::error_code entryError;
+        if ((PreviewExtension(it->path()) || videoFile(it->path())) && it->is_regular_file(entryError))
+            paths.push_back(it->path());
+    }
+    std::sort(paths.begin(), paths.end());
+    return paths;
 }
 
 // Folders nobody keeps photos in, and that are large enough to slow the walk.
@@ -301,7 +324,7 @@ EngineBackend::EngineBackend(const std::filesystem::path &folderOrFile)
     if (!target.has_filename() && target.has_parent_path() && target != target.root_path())
         target = target.parent_path();
     // The folder itself is listed at once, so the first window is never empty.
-    const auto first = ListImageFiles(target, error);
+    const auto first = listAssets(target, error);
     if (error)
         throw std::runtime_error("Could not scan the photo folder.");
     root_ = QDir::fromNativeSeparators(toQString(target.native()));
@@ -358,7 +381,7 @@ EngineBackend::EngineBackend(const std::filesystem::path &folderOrFile)
                 continue;
             }
             std::error_code listError;
-            const auto files = ListImageFiles(it->path(), listError);
+            const auto files = listAssets(it->path(), listError);
             if (listError || files.empty())
                 continue;
             std::vector<ScanEntry> found;
@@ -448,7 +471,10 @@ void EngineBackend::appendAssets(std::vector<ScanEntry> entries)
         AssetInfo asset;
         asset.id = id;
         asset.name = toQString(entry.path.filename().native());
-        asset.thumbnail = QUrl(QStringLiteral("image://vetro-engine/") + id);
+        if (videoFile(entry.path))
+            asset.videoPath = toQString(entry.path.native());
+        else
+            asset.thumbnail = QUrl(QStringLiteral("image://vetro-engine/") + id);
         asset.folder = folderOf(entry.path);
         asset.extension = toQString(entry.path.extension().native()).mid(1).toLower();
         if (asset.extension == QLatin1String("jpeg") || asset.extension == QLatin1String("jfif"))
@@ -458,10 +484,12 @@ void EngineBackend::appendAssets(std::vector<ScanEntry> entries)
         c.rows.insert(id, row);
         c.assets.push_back(asset);
         c.paths.push_back(entry.path);
-        paths_->insert(id, {entry.path, entry.size, entry.modified});
-        const SmartClass known = smart_->cached(entry.path, entry.size, entry.modified);
+        const bool photo = asset.videoPath.isEmpty();
+        if (photo)
+            paths_->insert(id, {entry.path, entry.size, entry.modified});
+        const SmartClass known = photo ? smart_->cached(entry.path, entry.size, entry.modified) : SmartClass::Unknown;
         classes_.push_back(qint8(known));
-        if (known == SmartClass::Unknown)
+        if (photo && known == SmartClass::Unknown)
             smart_->enqueue(row, entry.path, entry.size, entry.modified);
     }
 }
@@ -601,7 +629,7 @@ void EngineBackend::prefetchAround(int row)
     // Two ahead in the direction of travel and one behind.
     for (int offset : {f.direction, -f.direction, 2 * f.direction}) {
         const int next = row + offset;
-        if (next < 0 || next >= assetCount())
+        if (next < 0 || next >= assetCount() || !catalog_->assets[size_t(next)].videoPath.isEmpty())
             continue;
         auto found = f.entries.find(next);
         if (found == f.entries.end() || (!found->frame && !found->loading))

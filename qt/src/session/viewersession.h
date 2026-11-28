@@ -24,6 +24,7 @@ class ViewerSession final : public QObject {
     Q_PROPERTY(int currentRow READ currentRow NOTIFY selectionChanged)
     Q_PROPERTY(QString title READ title NOTIFY selectionChanged)
     Q_PROPERTY(QUrl thumbnail READ thumbnail NOTIFY selectionChanged)
+    Q_PROPERTY(QString videoPath READ videoPath NOTIFY selectionChanged)
     Q_PROPERTY(QImage frame READ frame NOTIFY frameChanged)
     Q_PROPERTY(QSize frameSize READ frameSize NOTIFY frameChanged)
 
@@ -40,6 +41,7 @@ public:
     int currentRow() const { return gallery_.rowOf(currentId_); }
     QString title() const { return asset_.name; }
     QUrl thumbnail() const { return asset_.thumbnail; }
+    QString videoPath() const { return asset_.videoPath; }
     QImage frame() const { return frame_; }
     QSize frameSize() const { return frame_.size(); }
 

@@ -76,6 +76,10 @@ void ViewerSession::close()
 
 void ViewerSession::request()
 {
+    if (!asset_.videoPath.isEmpty()) {
+        setState(Ready);
+        return;
+    }
     const quint64 number = ++lastRequest_;
     pending_ = number;
     setState(Loading);

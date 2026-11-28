@@ -15,8 +15,11 @@ FocusScope {
     property point pan: Qt.point(0, 0)
     property bool chromeShown: true
 
-    readonly property bool ready: session.state === ViewerSession.Ready
+    readonly property bool video: session.videoPath.length > 0
+    readonly property var player: videoLoader.item
+    readonly property bool ready: !video && session.state === ViewerSession.Ready
     readonly property bool failed: session.state === ViewerSession.Failed
+                                   || (player?.errorText.length ?? 0) > 0
     readonly property size natural: session.frameSize
     readonly property bool sideways: turns % 2 !== 0
     readonly property real shownWidth: sideways ? natural.height : natural.width
@@ -27,6 +30,35 @@ FocusScope {
     readonly property real minZoom: Math.min(1, .1 / fitScale)
     readonly property real maxZoom: Math.max(1, 16 / fitScale)
     readonly property bool wide: width >= 1100
+
+    component AccentSlider: Slider {
+        id: slider
+        focusPolicy: Qt.TabFocus
+        background: Rectangle {
+            x: slider.leftPadding
+            y: (slider.height - height) / 2
+            width: slider.availableWidth
+            height: 4
+            radius: 2
+            color: Theme.track
+            Rectangle {
+                width: slider.visualPosition * parent.width
+                height: parent.height
+                radius: 2
+                color: Theme.accent
+            }
+        }
+        handle: Rectangle {
+            x: slider.leftPadding + slider.visualPosition * (slider.availableWidth - width)
+            y: (slider.height - height) / 2
+            width: 14
+            height: 14
+            radius: 7
+            color: Theme.thumb
+            border.width: slider.visualFocus ? 2 : 0
+            border.color: Theme.text
+        }
+    }
 
     function clampPan(point) {
         const x = Math.max(0, (shownWidth * pixelScale - width) / 2)
@@ -59,6 +91,10 @@ FocusScope {
         leaveDelay.stop()
         chromeShown = true
     }
+    function timeLabel(seconds) {
+        const whole = Math.max(0, Math.floor(seconds))
+        return Math.floor(whole / 60) + ":" + String(whole % 60).padStart(2, "0")
+    }
 
     onVisibleChanged: {
         if (visible) {
@@ -81,6 +117,12 @@ FocusScope {
     Keys.onPressed: event => {
         if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
             return
+        if (event.key === Qt.Key_Space && player) {
+            player.togglePlayback()
+            showChrome()
+            event.accepted = true
+            return
+        }
         switch (event.key) {
         case Qt.Key_Left: session.step(-1); break
         case Qt.Key_Right: session.step(1); break
@@ -174,6 +216,15 @@ FocusScope {
             Accessible.role: Accessible.Graphic
             Accessible.name: viewer.session.title
         }
+        Loader {
+            id: videoLoader
+            anchors.fill: parent
+            active: viewer.video
+            sourceComponent: VideoSurface {
+                objectName: "videoSurface"
+                source: viewer.session.videoPath
+            }
+        }
     }
 
     MouseArea {
@@ -190,8 +241,14 @@ FocusScope {
             if (pressed)
                 viewer.pan = viewer.clampPan(Qt.point(from.x + mouse.x - grabbed.x, from.y + mouse.y - grabbed.y))
         }
-        onDoubleClicked: viewer.zoom === 1 ? viewer.actualSize() : viewer.fit()
-        onWheel: wheel => viewer.zoomTo(viewer.zoom * Math.pow(1.2, wheel.angleDelta.y / 120), Qt.point(wheel.x, wheel.y))
+        onDoubleClicked: {
+            if (!viewer.video)
+                viewer.zoom === 1 ? viewer.actualSize() : viewer.fit()
+        }
+        onWheel: wheel => {
+            if (!viewer.video)
+                viewer.zoomTo(viewer.zoom * Math.pow(1.2, wheel.angleDelta.y / 120), Qt.point(wheel.x, wheel.y))
+        }
     }
 
     FrostBackdrop {
@@ -306,7 +363,7 @@ FocusScope {
         GlassPanel {
             objectName: "zoomPanel"
             frost: frost
-            visible: viewer.wide
+            visible: viewer.wide && !viewer.video
             x: 14
             y: dock.y
             width: 236
@@ -320,40 +377,14 @@ FocusScope {
                 glyph: "minus"
                 onClicked: viewer.zoomTo(viewer.zoom / 1.35)
             }
-            Slider {
-                id: zoomSlider
+            AccentSlider {
                 x: 44
                 y: 4
                 width: 148
                 height: 36
-                focusPolicy: Qt.TabFocus
                 Accessible.name: qsTr("Zoom")
                 value: Math.log(viewer.zoom / viewer.minZoom) / Math.log(viewer.maxZoom / viewer.minZoom)
                 onMoved: viewer.zoomTo(viewer.minZoom * Math.pow(viewer.maxZoom / viewer.minZoom, value))
-                background: Rectangle {
-                    x: zoomSlider.leftPadding
-                    y: (zoomSlider.height - height) / 2
-                    width: zoomSlider.availableWidth
-                    height: 4
-                    radius: 2
-                    color: Theme.track
-                    Rectangle {
-                        width: zoomSlider.visualPosition * parent.width
-                        height: parent.height
-                        radius: 2
-                        color: Theme.accent
-                    }
-                }
-                handle: Rectangle {
-                    x: zoomSlider.leftPadding + zoomSlider.visualPosition * (zoomSlider.availableWidth - width)
-                    y: (zoomSlider.height - height) / 2
-                    width: 14
-                    height: 14
-                    radius: 7
-                    color: Theme.thumb
-                    border.width: zoomSlider.visualFocus ? 2 : 0
-                    border.color: Theme.text
-                }
             }
             IconButton {
                 x: 194
@@ -373,6 +404,7 @@ FocusScope {
             y: filmstrip.y - height - 12
             width: 252
             height: 44
+            visible: !viewer.video
 
             Row {
                 anchors.centerIn: parent
@@ -396,8 +428,53 @@ FocusScope {
         }
 
         GlassPanel {
+            objectName: "playbackDock"
+            frost: frost
+            visible: viewer.video
+            x: Math.round((viewer.width - width) / 2)
+            y: dock.y
+            width: Math.min(500, viewer.width - 48)
+            height: 44
+
+            IconButton {
+                id: playPause
+                anchors.left: parent.left
+                anchors.leftMargin: 4
+                anchors.verticalCenter: parent.verticalCenter
+                glyph: viewer.player?.paused ? "play" : "pause"
+                text: viewer.player?.paused ? qsTr("Play") : qsTr("Pause")
+                enabled: viewer.player?.playingVideo === true
+                onClicked: viewer.player.togglePlayback()
+            }
+            AccentSlider {
+                id: timeline
+                anchors.left: playPause.right
+                anchors.right: clock.left
+                anchors.verticalCenter: parent.verticalCenter
+                from: 0
+                to: Math.max(1, viewer.player?.duration ?? 0)
+                value: viewer.player?.position ?? 0
+                live: false
+                enabled: viewer.player?.duration > 0
+                Accessible.name: qsTr("Seek")
+                onMoved: viewer.player.seek(value)
+            }
+            Text {
+                id: clock
+                anchors.right: parent.right
+                anchors.rightMargin: 12
+                anchors.verticalCenter: parent.verticalCenter
+                text: viewer.timeLabel(viewer.player?.position ?? 0) + " / "
+                      + viewer.timeLabel(viewer.player?.duration ?? 0)
+                color: Theme.text
+                font.family: Theme.uiFont
+            }
+        }
+
+        GlassPanel {
             objectName: "editPanel"
             frost: frost
+            visible: !viewer.video
             x: viewer.width - width - 14
             y: dock.y
             width: 100
@@ -468,6 +545,11 @@ FocusScope {
                         source: slide.thumbnail
                         sourceSize: Qt.size(192, 168)
                     }
+                    Icon {
+                        anchors.centerIn: parent
+                        name: "play"
+                        visible: slide.thumbnail.toString().length === 0
+                    }
                     Rectangle {
                         anchors.fill: parent
                         radius: 8
@@ -492,7 +574,8 @@ FocusScope {
     GlassPanel {
         objectName: "loadingPanel"
         frost: frost
-        visible: viewer.session.state === ViewerSession.Loading && !patience.running
+        visible: !patience.running && (viewer.session.state === ViewerSession.Loading
+                 || (viewer.player?.playingVideo === false && !viewer.failed))
         x: Math.round((viewer.width - width) / 2)
         y: Math.round((viewer.height - height) / 2)
         width: 130
@@ -525,7 +608,7 @@ FocusScope {
             wrapMode: Text.WordWrap
             maximumLineCount: 2
             elide: Text.ElideRight
-            text: viewer.session.errorText
+            text: viewer.player?.errorText || viewer.session.errorText
             color: Theme.text
             font.family: Theme.uiFont
             font.pixelSize: 14
@@ -539,6 +622,7 @@ FocusScope {
                 width: 120
                 text: qsTr("Try again")
                 selected: true
+                visible: !viewer.video
                 onClicked: viewer.session.retry()
             }
             LabelButton {
