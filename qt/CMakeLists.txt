@@ -110,7 +110,7 @@ if(VETRO_SHELL_WITH_ENGINE)
 endif()
 
 set(QML_FILES
-    DockButton FrostBackdrop GlassPanel Icon IconButton LabelButton LibraryView Main
+    DockButton FolderCard FolderMorph FolderPaper FrostBackdrop GlassPanel Icon IconButton LabelButton LibraryView Main
     PhotoViewer Popover ResizeHandles RoundedImage SearchPill SegmentedSlider SideMenu
     Spring Theme VSwitch WindowActions)
 list(TRANSFORM QML_FILES PREPEND qml/)

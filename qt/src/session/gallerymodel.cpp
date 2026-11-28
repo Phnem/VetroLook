@@ -314,11 +314,14 @@ bool GalleryModel::passes(const AssetInfo &asset, SmartClass smart) const
     }
     if (!types_.isEmpty() && !types_.contains(asset.extension))
         return false;
+    return passesSizeAndClass(asset, smart) && matchesSearch(asset, smart);
+}
+
+bool GalleryModel::passesSizeAndClass(const AssetInfo &asset, SmartClass smart) const
+{
     if (asset.size < minimumSize_ || (maximumSize_ >= 0 && asset.size > maximumSize_))
         return false;
-    if (smart != SmartClass::Unknown && (hiddenClasses_ & (1 << int(smart))))
-        return false;
-    return matchesSearch(asset, smart);
+    return smart == SmartClass::Unknown || !(hiddenClasses_ & (1 << int(smart)));
 }
 
 void GalleryModel::scanCatalog()
@@ -441,12 +444,18 @@ QVariant FolderModel::data(const QModelIndex &index, int role) const
     case NameRole: return folder.name;
     case ParentRole: return folder.parent;
     case CountRole: return folder.count;
-    case CoverRole: return folder.covers.isEmpty() ? QUrl() : folder.covers.first();
+    case CoverRole: return folder.papers.isEmpty() ? QUrl() : folder.papers.first().thumbnail;
     case CoversRole: {
         QVariantList covers;
-        for (const QUrl &url : folder.covers)
-            covers << url;
+        for (const AssetInfo &asset : folder.papers)
+            covers << asset.thumbnail;
         return covers;
+    }
+    case PapersRole: {
+        QVariantList papers;
+        for (const AssetInfo &asset : folder.papers)
+            papers << QVariantMap{{QStringLiteral("id"), asset.id}, {QStringLiteral("thumbnail"), asset.thumbnail}};
+        return papers;
     }
     default: return {};
     }
@@ -455,7 +464,15 @@ QVariant FolderModel::data(const QModelIndex &index, int role) const
 QHash<int, QByteArray> FolderModel::roleNames() const
 {
     return {{PathRole, "path"}, {NameRole, "name"}, {ParentRole, "parentPath"}, {CountRole, "photoCount"},
-            {CoverRole, "cover"}, {CoversRole, "covers"}};
+            {CoverRole, "cover"}, {CoversRole, "covers"}, {PapersRole, "papers"}};
+}
+
+int FolderModel::rowOf(const QString &path) const
+{
+    const auto found = std::find_if(folders_.begin(), folders_.end(), [&](const Folder &folder) {
+        return folder.path == path;
+    });
+    return found == folders_.end() ? -1 : int(found - folders_.begin());
 }
 
 // Groups the whole library by folder. The search narrows folders by their name
@@ -468,11 +485,24 @@ void FolderModel::rebuild()
     std::vector<Folder> folders;
     const int total = backend.assetCount();
     const QStringList types = gallery_.types();
+    const QCollator collator = naturalCollator();
+    const auto field = gallery_.sortField();
+    const bool descending = gallery_.sortDescending();
+    const auto paperBefore = [&](const AssetInfo &a, const AssetInfo &b) {
+        if (field == GalleryModel::ByName) {
+            const int order = collator.compare(a.name, b.name);
+            return descending ? order > 0 : order < 0;
+        }
+        const qint64 ka = field == GalleryModel::ByDate ? a.modified : a.size;
+        const qint64 kb = field == GalleryModel::ByDate ? b.modified : b.size;
+        return descending ? ka > kb : ka < kb;
+    };
     for (int i = 0; i < total; ++i) {
         const AssetInfo asset = backend.assetAt(i);
         if (!types.isEmpty() && !types.contains(asset.extension))
             continue;
-        if (!gallery_.matchesSearch(asset, backend.smartClass(i)))
+        const SmartClass smart = backend.smartClass(i);
+        if (!gallery_.matchesSearch(asset, smart))
             continue;
         auto found = index.find(asset.folder);
         if (found == index.end()) {
@@ -493,12 +523,18 @@ void FolderModel::rebuild()
         ++folder.count;
         folder.size += asset.size;
         folder.modified = std::max(folder.modified, asset.modified);
-        if (folder.covers.size() < 4)
-            folder.covers << asset.thumbnail;
+        if (gallery_.passesSizeAndClass(asset, smart)) {
+            // Keep the first three direct members in the gallery's sort order.
+            // Equal keys keep their scan order, just as they do in the grid.
+            auto &papers = folder.papers;
+            const auto pos = std::upper_bound(papers.cbegin(), papers.cend(), asset, paperBefore);
+            if (papers.size() < 3 || pos != papers.cend()) {
+                papers.insert(pos, asset);
+                if (papers.size() > 3)
+                    papers.removeLast();
+            }
+        }
     }
-    const QCollator collator = naturalCollator();
-    const auto field = gallery_.sortField();
-    const bool descending = gallery_.sortDescending();
     std::stable_sort(folders.begin(), folders.end(), [&](const Folder &a, const Folder &b) {
         if (field == GalleryModel::ByName) {
             const int order = collator.compare(a.name, b.name);

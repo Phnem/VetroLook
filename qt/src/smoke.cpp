@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QGuiApplication>
 #include <QImage>
+#include <QJSValue>
 #include <QKeyEvent>
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
@@ -80,6 +81,7 @@ public:
             staleResults();
             errorState();
             search();
+            folderMotion();
             themes();
             resizing();
             blur();
@@ -399,6 +401,56 @@ private:
         key(Qt::Key_Escape);
         check(waitFor([this] { return grid_->hasActiveFocus(); }), "a second Escape returns to the grid");
         key(Qt::Key_Home);
+    }
+
+    void folderMotion()
+    {
+        auto *folders = item("folderGrid", library_);
+        auto *morph = item("folderMorph", library_);
+        if (!folders || !morph) {
+            check(false, "folder grid and morph exist");
+            return;
+        }
+        const auto phase = [morph] { return morph->property("phase").toString(); };
+        const auto progress = [morph] { return morph->property("progress").toDouble(); };
+        QMetaObject::invokeMethod(library_, "setViewMode", Q_ARG(QVariant, 1));
+        check(waitFor([&] { return folders->hasActiveFocus() &&
+                                  folders->property("currentItem").value<QQuickItem *>(); }),
+              "folders have a keyboard selection");
+        grab("folders-vap");
+        key(Qt::Key_Return);
+        check(waitFor([&] { return phase() == "opening" && progress() > .05; }),
+              "opening a folder starts the paper flight");
+        const auto flights = morph->property("flights").value<QJSValue>().toVariant().toList();
+        check(flights.size() == 3, "three papers fly from the selected folder into its photo tiles");
+        for (const auto &flight : flights)
+            check(gallery_.rowOf(flight.toMap().value("id").toString()) >= 0, "paper lands on its own photo");
+        if (!shots_.isEmpty() && phase() == "opening")
+            check(window_->grabWindow().save(shots_ + "/folders-flight.png"), "save folder flight screenshot");
+        check(waitFor([&] { return phase() == "open" && grid_->hasActiveFocus(); }),
+              "folder finishes opening and focuses its photo grid");
+        const QString opened = gallery_.folder();
+        check(!opened.isEmpty() && gallery_.count() == 500, "selection opens the correct album");
+
+        QMetaObject::invokeMethod(morph, "beginScrub");
+        QMetaObject::invokeMethod(morph, "scrub", Q_ARG(QVariant, .9), Q_ARG(QVariant, 1000.0));
+        check(phase() == "scrubbing" && std::abs(progress() - .852) < .001,
+              "pinch maps the 0.9 scale to VAP's 0.852 progress");
+        QMetaObject::invokeMethod(morph, "endScrub", Q_ARG(QVariant, true));
+        check(waitFor([&] { return phase() == "open" && gallery_.folder() == opened; }),
+              "a cancelled pinch returns to the open album");
+
+        key(Qt::Key_Backspace);
+        check(waitFor([&] { return phase() == "returning" && progress() < .95; }),
+              "Backspace flies the papers back into the folder");
+        check(morph->property("plateProgress").toDouble() > .999,
+              "the front plate stays open until the papers return");
+        check(waitFor([&] { return phase() == "settling"; }),
+              "the front plate closes after the paper flight");
+        check(waitFor([&] { return phase() == "closed" && gallery_.folder().isEmpty() &&
+                                  folders->hasActiveFocus(); }),
+              "closing restores focus to the folder grid");
+        QMetaObject::invokeMethod(library_, "setViewMode", Q_ARG(QVariant, 0));
     }
 
     static bool close(const QColor &a, const QColor &b)

@@ -6,6 +6,7 @@ Item {
     property real radius: 10
     property alias source: image.source
     property alias sourceSize: image.sourceSize
+    readonly property int status: image.status
     readonly property bool shaded: GraphicsInfo.api !== GraphicsInfo.Software
 
     Image {

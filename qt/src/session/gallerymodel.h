@@ -113,6 +113,8 @@ signals:
     void rebuilt();
 
 private:
+    friend class FolderModel;
+    bool passesSizeAndClass(const AssetInfo &asset, SmartClass smart) const;
     void rebuild();
     void refresh();
     void scanCatalog();
@@ -143,7 +145,7 @@ class FolderModel final : public QAbstractListModel {
     Q_PROPERTY(int count READ count NOTIFY countChanged)
 
 public:
-    enum Role { PathRole = Qt::UserRole + 1, NameRole, ParentRole, CountRole, CoverRole, CoversRole };
+    enum Role { PathRole = Qt::UserRole + 1, NameRole, ParentRole, CountRole, CoverRole, CoversRole, PapersRole };
 
     explicit FolderModel(GalleryModel &gallery, QObject *parent = nullptr);
 
@@ -151,6 +153,7 @@ public:
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
     int count() const { return rowCount(); }
+    Q_INVOKABLE int rowOf(const QString &path) const;
 
 signals:
     void countChanged();
@@ -160,7 +163,7 @@ private:
         QString path, name, parent;
         int count = 0;
         qint64 modified = 0, size = 0;
-        QList<QUrl> covers;
+        QList<AssetInfo> papers;
     };
     void rebuild();
 

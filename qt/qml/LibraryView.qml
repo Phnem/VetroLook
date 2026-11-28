@@ -32,6 +32,8 @@ FocusScope {
 
     // Selects the remembered photo again, wherever its row is now.
     function restoreFocus() {
+        if (morph.active)
+            return
         const row = gallery.rowOf(focusedId)
         grid.forceLayout()
         if (row >= 0) {
@@ -46,6 +48,7 @@ FocusScope {
     }
     function setViewMode(mode) {
         openMenu = ""
+        morph.reset()
         viewMode = mode
         gallery.folder = ""
         if (mode === 1)
@@ -53,18 +56,18 @@ FocusScope {
         else
             grid.forceActiveFocus()
     }
-    function openFolder(path) {
+    function openFolder(card) {
+        if (morph.active)
+            return
         openMenu = ""
-        gallery.folder = path
-        grid.currentIndex = gallery.count > 0 ? 0 : -1
-        grid.contentY = grid.originY - grid.topMargin
-        grid.forceActiveFocus()
+        morph.enter(card)
     }
     function leaveFolder() {
-        gallery.folder = ""
-        folderGrid.forceActiveFocus()
+        morph.leave()
     }
     function toggleMenu(name) {
+        if (morph.active)
+            return
         openMenu = openMenu === name ? "" : name
     }
 
@@ -89,8 +92,9 @@ FocusScope {
         }
     }
     Shortcut {
-        sequence: "Backspace"
-        enabled: library.visible && library.insideFolder && !search.input.activeFocus
+        sequences: ["Backspace", "Escape"]
+        enabled: library.visible && library.insideFolder && !morph.active && !search.input.activeFocus
+                 && library.openMenu.length === 0 && !library.sideOpen
         onActivated: library.leaveFolder()
     }
 
@@ -127,6 +131,15 @@ FocusScope {
             readonly property int rowsPerPage: Math.max(1, Math.floor((height - library.topInset - library.bottomInset) / cellHeight))
 
             visible: !library.showFolders
+            z: 1
+            enabled: !morph.active
+            opacity: library.insideFolder ? morph.folderOpacity : 1
+            transform: Scale {
+                origin.x: morph.pivot.x - grid.x
+                origin.y: morph.pivot.y - grid.y
+                xScale: morph.folderScale
+                yScale: morph.folderScale
+            }
             x: library.margin
             width: columns * cellWidth
             height: parent.height
@@ -192,6 +205,9 @@ FocusScope {
                 required property url thumbnail
                 width: grid.cellWidth
                 height: grid.cellHeight
+                readonly property real tileWidth: tile.width
+                readonly property real tileHeight: tile.height
+                opacity: morph.hidesTarget(assetId) ? 0 : 1
                 Accessible.role: Accessible.ListItem
                 Accessible.name: name
                 Component.onCompleted: library.liveDelegates++
@@ -207,7 +223,7 @@ FocusScope {
                     id: tile
                     width: cell.width - library.gap
                     height: cell.height - library.gap
-                    radius: 14
+                    radius: library.insideFolder ? 16 : 14
                     source: cell.thumbnail
                     sourceSize: Qt.size(384, 336)
                 }
@@ -242,12 +258,14 @@ FocusScope {
             id: folderGrid
             objectName: "folderGrid"
             readonly property int columns: Math.max(1, Math.floor((library.width - 2 * library.margin + library.gap) / 240))
-            visible: library.showFolders
+            visible: library.showFolders || morph.active
+            enabled: library.showFolders && !morph.active
+            opacity: morph.homeOpacity
             x: library.margin
             width: columns * cellWidth
             height: parent.height
             cellWidth: Math.floor((library.width - 2 * library.margin + library.gap) / columns)
-            cellHeight: 236
+            cellHeight: (cellWidth - library.gap) / 1.04 + 28 + library.gap
             topMargin: library.topInset
             bottomMargin: library.bottomInset
             model: library.folders
@@ -255,96 +273,76 @@ FocusScope {
             reuseItems: true
             boundsBehavior: Flickable.StopAtBounds
             keyNavigationEnabled: true
-            Keys.onReturnPressed: if (currentItem) library.openFolder(currentItem.path)
 
-            delegate: Item {
+            function openCurrent() {
+                if (currentItem)
+                    library.openFolder(currentItem)
+            }
+            Keys.onReturnPressed: openCurrent()
+            Keys.onEnterPressed: openCurrent()
+            Keys.onSpacePressed: openCurrent()
+
+            delegate: FolderCard {
                 id: folderCell
                 required property int index
                 required property string path
                 required property string name
-                required property string parentPath
                 required property int photoCount
-                required property var covers
-                width: folderGrid.cellWidth
-                height: folderGrid.cellHeight
+                required property var papers
+                folderName: name
+                folderPath: path
+                fileCount: photoCount
+                sheets: papers
+                width: folderGrid.cellWidth - library.gap
+                height: folderGrid.cellHeight - library.gap
+                selected: GridView.isCurrentItem && folderGrid.activeFocus && !morph.active
+                plateProgress: morph.path === path ? morph.plateProgress : 0
+                hidePapers: morph.path === path && morph.progress > .001
                 Accessible.role: Accessible.ListItem
-                Accessible.name: name
+                Accessible.name: folderName
+                Accessible.description: Theme.tr("%1 photos", "%1 фото").arg(fileCount)
 
-                Rectangle {
-                    width: parent.width - library.gap
-                    height: parent.height - library.gap
-                    radius: 18
-                    color: cardArea.containsMouse ? Theme.fieldHover : Theme.card
-                    border.width: folderCell.GridView.isCurrentItem && folderGrid.activeFocus ? 3 : 0
-                    border.color: Theme.accent
-
-                    // Up to four photos of the folder as a mosaic.
-                    Item {
-                        id: mosaic
-                        x: 8
-                        y: 8
-                        width: parent.width - 16
-                        height: parent.height - 70
-                        readonly property int shown: Math.min(4, folderCell.covers.length)
-                        Repeater {
-                            model: mosaic.shown
-                            RoundedImage {
-                                required property int index
-                                readonly property bool full: mosaic.shown === 1
-                                readonly property bool tall: mosaic.shown === 2 || (mosaic.shown === 3 && index === 0)
-                                x: full ? 0 : (mosaic.shown === 3 ? (index === 0 ? 0 : mosaic.width / 2 + 2)
-                                                                  : (index % 2 === 0 ? 0 : mosaic.width / 2 + 2))
-                                y: full || tall ? 0 : (mosaic.shown === 3 ? (index === 1 ? 0 : mosaic.height / 2 + 2)
-                                                                          : (index < 2 ? 0 : mosaic.height / 2 + 2))
-                                width: full ? mosaic.width : mosaic.width / 2 - 2
-                                height: full || tall ? mosaic.height : mosaic.height / 2 - 2
-                                radius: 11
-                                source: folderCell.covers[index]
-                                sourceSize: Qt.size(256, 256)
-                            }
-                        }
-                    }
-                    Text {
-                        x: 14
-                        y: parent.height - 56
-                        width: parent.width - 28
-                        text: folderCell.name
-                        elide: Text.ElideRight
-                        color: Theme.text
-                        font.family: Theme.uiFont
-                        font.pixelSize: 15
-                        font.weight: Font.Bold
-                    }
-                    Text {
-                        x: 14
-                        y: parent.height - 32
-                        width: parent.width - 28
-                        text: (folderCell.parentPath.length > 0 ? folderCell.parentPath + "  ·  " : "")
-                              + Theme.tr("%1 photos", "%1 фото").arg(folderCell.photoCount.toLocaleString(Qt.locale(), "f", 0))
-                        elide: Text.ElideMiddle
-                        color: Theme.dim
-                        font.family: Theme.uiFont
-                        font.pixelSize: 12
-                        font.weight: Font.DemiBold
-                    }
-                    MouseArea {
-                        id: cardArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            folderGrid.currentIndex = folderCell.index
-                            library.openFolder(folderCell.path)
-                        }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        folderGrid.currentIndex = folderCell.index
+                        library.openFolder(folderCell)
                     }
                 }
             }
         }
 
+        FolderMorph {
+            id: morph
+            anchors.fill: parent
+            z: 2
+            photoGrid: grid
+            folderGrid: folderGrid
+            gallery: library.gallery
+            folders: library.folders
+            onFolderEntered: grid.forceActiveFocus()
+            onFolderLeft: folderGrid.forceActiveFocus()
+        }
+
+        PinchHandler {
+            target: null
+            enabled: library.insideFolder && (morph.phase === "open" || morph.phase === "scrubbing")
+            onActiveChanged: {
+                if (active)
+                    morph.beginScrub()
+                else
+                    Qt.callLater(morph.endScrub, false)
+            }
+            onScaleChanged: _ => morph.scrub(activeScale, Date.now())
+            onCanceled: _ => morph.endScrub(true)
+        }
+
         Column {
             anchors.centerIn: parent
+            z: 3
             spacing: 8
-            visible: library.showFolders ? library.folders.count === 0 : library.gallery.count === 0
+            visible: !morph.active && (library.showFolders ? library.folders.count === 0 : library.gallery.count === 0)
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: library.gallery.scanning ? Theme.tr("Looking for photos…", "Ищем фотографии…")
@@ -419,7 +417,7 @@ FocusScope {
         frost: frost
         objectName: "folderChip"
         visible: opacity > 0.01
-        opacity: Math.max(0, Math.min(1, chipSpring.value))
+        opacity: Math.max(0, Math.min(1, chipSpring.value)) * morph.folderOpacity
         x: menuButton.x + menuButton.width + 10 - 12 * (1 - chipSpring.value)
         y: menuButton.y
         height: 44
