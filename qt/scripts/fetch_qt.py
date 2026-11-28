@@ -10,6 +10,7 @@ Windows). Every archive is checked against the SHA-1 published next to it.
 import hashlib
 import http.client
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -91,6 +92,28 @@ def download(url, path):
     raise SystemExit(f"could not download {url}")
 
 
+ARCHIVE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*\.7z$")
+
+
+def safe_archive_path(downloads, file):
+    # The name comes from the remote listing: a plain file name only, kept
+    # inside the download folder.
+    if not ARCHIVE_NAME.match(file) or ".." in file:
+        raise SystemExit(f"refusing archive name from the listing: {file!r}")
+    path = (downloads / file).resolve()
+    if path.parent != downloads.resolve():
+        raise SystemExit(f"archive would leave the download folder: {file!r}")
+    return path
+
+
+def check_members(names, destination):
+    root = destination.resolve()
+    for name in names:
+        target = (root / name).resolve()
+        if os.path.isabs(name) or (target != root and root not in target.parents):
+            raise SystemExit(f"archive member escapes the destination: {name!r}")
+
+
 def extract(archive, destination):
     destination.mkdir(parents=True, exist_ok=True)
     try:
@@ -102,6 +125,7 @@ def extract(archive, destination):
         subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
     else:
         with py7zr.SevenZipFile(archive) as package:
+            check_members(package.getnames(), destination)
             package.extractall(destination)
     print("extracted", archive.name, flush=True)
 
@@ -133,7 +157,7 @@ def main():
             continue
         for file in (package.findtext("DownloadableArchives") or "").split(", "):
             if file.startswith(WANTED):
-                path = downloads / file
+                path = safe_archive_path(downloads, file)
                 download(f"{base}/{name}/{package.findtext('Version')}{file}", path)
                 archives.append(path)
     if not archives:

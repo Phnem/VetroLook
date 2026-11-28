@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QImageReader>
 #include <QImageWriter>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
 
@@ -92,13 +93,28 @@ void ThumbCache::prune(qint64 limitBytes)
         qint64 size;
         qint64 time;
     };
+    // The folder can come from VETRO_THUMB_CACHE, so never prune an empty
+    // path or a drive root, and delete only files this cache wrote:
+    // <two hex digits>/<40 hex digits>.jpg or .png, never through a link.
+    const QDir root(folder_);
+    if (folder_.trimmed().isEmpty() || root.isRoot() || !root.exists())
+        return;
+    static const QRegularExpression entryName(QStringLiteral("^[0-9a-f]{40}\\.(jpg|png)$"));
+    static const QRegularExpression shardName(QStringLiteral("^[0-9a-f]{2}$"));
     std::vector<Entry> entries;
     qint64 total = 0;
-    QDirIterator it(folder_, QDir::Files, QDirIterator::Subdirectories);
-    while (it.hasNext()) {
-        const QFileInfo info = it.nextFileInfo();
-        entries.push_back({info.filePath(), info.size(), info.lastModified().toMSecsSinceEpoch()});
-        total += info.size();
+    const auto shards = root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+    for (const QFileInfo &shard : shards) {
+        if (!shardName.match(shard.fileName()).hasMatch())
+            continue;
+        const auto files = QDir(shard.filePath()).entryInfoList(QDir::Files | QDir::NoSymLinks);
+        for (const QFileInfo &info : files) {
+            if (info.isSymLink() || !entryName.match(info.fileName()).hasMatch() ||
+                !info.fileName().startsWith(shard.fileName()))
+                continue;
+            entries.push_back({info.filePath(), info.size(), info.lastModified().toMSecsSinceEpoch()});
+            total += info.size();
+        }
     }
     if (total <= limitBytes)
         return;
