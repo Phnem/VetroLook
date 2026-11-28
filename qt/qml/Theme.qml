@@ -1,9 +1,7 @@
 pragma Singleton
 import QtQuick
 
-// Vetro Look 3 tokens. Solid surfaces and solid accents: a selected control is
-// filled with the accent and carries white type, nothing is a pale wash of it.
-// Hues come from the 2.4.1 Tokyo palette (src/theme.cpp). Change them here only.
+// Tokyo Glass material and the saturated orange selection accent.
 QtObject {
     id: theme
     property bool light: false
@@ -25,23 +23,20 @@ QtObject {
     readonly property color window: light ? "#f3ecdc" : "#0e0d0b"
     readonly property color backdrop: light ? "#d8d2c2" : "#0b0a08"
     readonly property color text: ink(1)
-    readonly property color dim: ink(.72)
-    readonly property color faint: ink(.46)
+    readonly property color dim: ink(.83)
+    readonly property color faint: ink(light ? .62 : .66)
     readonly property color accent: light ? "#e2361a" : "#ff4f24"
     readonly property color accentPressed: light ? "#c22c13" : "#e8431b"
     readonly property color accentInk: "#ffffff"
     // A selected segment, chip or row: the accent itself, never a tint of it.
     readonly property color selected: accent
-    // Docks and panels: dense, close to opaque, so content under them never
-    // reads through as a milky wash.
-    readonly property color glass: light ? Qt.rgba(.985, .965, .925, .90) : Qt.rgba(.085, .08, .072, .88)
-    readonly property color glassEdge: light ? Qt.rgba(0, 0, 0, .10) : Qt.rgba(1, 1, 1, .09)
-    readonly property color glassLift: light ? Qt.rgba(1, 1, 1, .55) : Qt.rgba(1, 1, 1, .035)
-    readonly property color glassFallback: light ? "#f7f1e4" : "#161512"
-    readonly property color dock: light ? "#fbf7ee" : "#161513"
+    readonly property color glass: light ? Qt.rgba(.98, .96, .92, .64) : Qt.rgba(.11, .11, .125, .50)
+    readonly property color glassEdge: light ? Qt.rgba(1, 1, 1, .72) : Qt.rgba(1, 1, 1, .14)
+    readonly property color glassLift: light ? Qt.rgba(1, 1, 1, .38) : Qt.rgba(1, 1, 1, .06)
+    readonly property color glassFallback: light ? "#f0e9db" : "#262630"
     // Wells inside a dock: the search field, round buttons, chips at rest.
-    readonly property color field: light ? "#ebe3d1" : "#24221e"
-    readonly property color fieldHover: light ? "#e2d8c3" : "#2d2a25"
+    readonly property color field: light ? Qt.rgba(.16, .15, .13, .10) : Qt.rgba(1, 1, 1, .09)
+    readonly property color fieldHover: light ? Qt.rgba(.16, .15, .13, .16) : Qt.rgba(1, 1, 1, .15)
     readonly property color card: light ? "#e8e0cd" : "#1b1a17"
     readonly property color hover: shade(light ? .06 : .08)
     readonly property color press: shade(light ? .11 : .14)

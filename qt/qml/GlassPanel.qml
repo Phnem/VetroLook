@@ -10,6 +10,7 @@ Item {
     // Position inside the backdrop. A panel that is a direct child of an item
     // covering the backdrop needs no change.
     property point origin: Qt.point(x, y)
+    property real backdropScale: 1
 
     Repeater {
         model: [0.10, 0.06, 0.03]
@@ -35,6 +36,7 @@ Item {
         property size backdropSize: Qt.size(panel.frost.width, panel.frost.height)
         property point panelOffset: panel.origin
         property size panelSize: Qt.size(width, height)
+        property real backdropScale: panel.backdropScale
         property real cornerRadius: Math.min(panel.radius, width / 2, height / 2)
         property color tint: Theme.glass
         property color edge: Theme.glassEdge
@@ -62,5 +64,6 @@ Item {
         anchors.fill: parent
         acceptedButtons: Qt.AllButtons
         hoverEnabled: true
+        onWheel: wheel => wheel.accepted = true
     }
 }

@@ -2,12 +2,12 @@ import QtQuick
 import QtQuick.Dialogs
 import VetroLook.Shell
 
-// The menu behind the round button at the top left: a solid panel that slides
-// in from the left on the sheet springs, over a dimmed library.
+// The glass sheet behind the top-left menu button.
 Item {
     id: side
     property bool open: false
     required property GalleryModel gallery
+    required property FrostBackdrop frost
     signal closeRequested()
 
     visible: reveal.value > 0.002
@@ -39,20 +39,14 @@ Item {
         font.letterSpacing: .6
     }
 
-    Rectangle {
+    GlassPanel {
         id: panel
+        frost: side.frost
         width: 320
         height: parent.height - 24
         x: 12 - (width + 24) * (1 - reveal.value)
         y: 12
         radius: 26
-        color: Theme.dock
-        border.width: 1
-        border.color: Theme.glassEdge
-        MouseArea {
-            anchors.fill: parent
-            acceptedButtons: Qt.AllButtons
-        }
 
         Column {
             x: 18

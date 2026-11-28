@@ -385,12 +385,21 @@ FocusScope {
     }
 
     // ---------------------------------------------------------------- top --
+    GlassPanel {
+        frost: frost
+        x: menuButton.x
+        y: menuButton.y
+        width: menuButton.width
+        height: menuButton.height
+        radius: height / 2
+    }
     DockButton {
         id: menuButton
         objectName: "menuButton"
         x: 16
         y: 14
         glyph: "menu"
+        glassBacked: true
         text: Theme.tr("Menu", "Меню")
         active: library.sideOpen
         onClicked: {
@@ -400,8 +409,9 @@ FocusScope {
     }
 
     // Inside a folder: the way back, next to the menu.
-    Rectangle {
+    GlassPanel {
         id: backChip
+        frost: frost
         objectName: "folderChip"
         visible: opacity > 0.01
         opacity: Math.max(0, Math.min(1, chipSpring.value))
@@ -410,7 +420,11 @@ FocusScope {
         height: 44
         width: Math.min(library.width - x - windowActions.width - 40, chipRow.implicitWidth + 30)
         radius: 22
-        color: chipArea.containsMouse ? Theme.fieldHover : Theme.field
+        Rectangle {
+            anchors.fill: parent
+            radius: parent.radius
+            color: chipArea.containsMouse ? Theme.hover : "transparent"
+        }
         Spring {
             id: chipSpring
             target: library.insideFolder ? 1 : 0
@@ -466,9 +480,10 @@ FocusScope {
         onWheel: wheel => library.openMenu = ""
     }
 
-    Rectangle {
+    GlassPanel {
         id: dock
         objectName: "libraryDock"
+        frost: frost
         readonly property real inset: 8
         readonly property real spacing: 8
         readonly property real collapsedSearch: Math.max(140, Math.min(240, library.width - 48 - 2 * inset
@@ -478,37 +493,12 @@ FocusScope {
         x: Math.round((library.width - width) / 2)
         y: library.height - height - 22
         radius: height / 2
-        color: Theme.dock
-        border.width: 1
-        border.color: Theme.glassEdge
 
         // How far the search has grown: 0 at rest, 1 across the dock.
         readonly property real grown: search.expandedWidth > search.collapsedWidth
             ? Math.max(0, (search.width - search.collapsedWidth) / (search.expandedWidth - search.collapsedWidth))
             : 0
         readonly property real fade: Math.min(1, grown * 1.6)
-
-        Repeater {
-            model: [0.16, 0.08, 0.035]
-            Rectangle {
-                required property int index
-                required property real modelData
-                readonly property real spread: index * 3 + 3
-                z: -1
-                x: -spread
-                y: -spread + 5
-                width: dock.width + spread * 2
-                height: dock.height + spread * 2
-                radius: dock.radius + spread
-                color: "transparent"
-                border.width: 3
-                border.color: Qt.rgba(0, 0, 0, modelData)
-            }
-        }
-        MouseArea {
-            anchors.fill: parent
-            acceptedButtons: Qt.AllButtons
-        }
 
         SegmentedSlider {
             id: viewSwitch
@@ -732,6 +722,7 @@ FocusScope {
 
     Popover {
         id: sortMenu
+        frost: frost
         objectName: "sortMenu"
         open: library.openMenu === "sort"
         width: 292
@@ -791,6 +782,7 @@ FocusScope {
 
     Popover {
         id: filterMenu
+        frost: frost
         objectName: "filterMenu"
         open: library.openMenu === "filter"
         width: 340
@@ -968,6 +960,7 @@ FocusScope {
     // ---------------------------------------------------------- side menu --
     SideMenu {
         id: sideMenu
+        frost: frost
         objectName: "sideMenu"
         anchors.fill: parent
         open: library.sideOpen

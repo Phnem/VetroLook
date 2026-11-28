@@ -6,6 +6,7 @@ import QtQuick
 // critically damped dismiss spring. Children go into the padded body.
 Item {
     id: popover
+    required property FrostBackdrop frost
     property bool open: false
     // Where the scale grows from, in this item's coordinates.
     property real originX: width / 2
@@ -14,6 +15,7 @@ Item {
     property real padding: 8
     default property alias content: body.data
     readonly property real progress: reveal.value
+    readonly property real revealScale: .82 + .18 * reveal.value
     signal dismissed()
 
     visible: reveal.value > 0.003
@@ -23,8 +25,8 @@ Item {
     transform: Scale {
         origin.x: popover.originX
         origin.y: popover.originY
-        xScale: .82 + .18 * reveal.value
-        yScale: .82 + .18 * reveal.value
+        xScale: popover.revealScale
+        yScale: popover.revealScale
     }
 
     Spring {
@@ -35,35 +37,13 @@ Item {
         Component.onCompleted: snap(target)
     }
 
-    // A soft shadow under a solid panel.
-    Repeater {
-        model: [0.16, 0.09, 0.04]
-        Rectangle {
-            required property int index
-            required property real modelData
-            readonly property real spread: index * 3 + 3
-            x: -spread
-            y: -spread + 6
-            width: popover.width + spread * 2
-            height: popover.height + spread * 2
-            radius: popover.radius + spread
-            color: "transparent"
-            border.width: 3
-            border.color: Qt.rgba(0, 0, 0, modelData)
-        }
-    }
-    Rectangle {
+    GlassPanel {
         anchors.fill: parent
+        frost: popover.frost
         radius: popover.radius
-        color: Theme.dock
-        border.width: 1
-        border.color: Theme.glassEdge
-    }
-    MouseArea {
-        anchors.fill: parent
-        acceptedButtons: Qt.AllButtons
-        hoverEnabled: true
-        onWheel: wheel => wheel.accepted = true
+        backdropScale: popover.revealScale
+        origin: Qt.point(popover.x + popover.originX * (1 - backdropScale),
+                         popover.y + popover.originY * (1 - backdropScale))
     }
     Item {
         id: body

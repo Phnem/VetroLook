@@ -9,6 +9,7 @@ layout(std140, binding = 0) uniform Panel {
     vec2 backdropSize;
     vec2 panelOffset;
     vec2 panelSize;
+    float backdropScale;
     float cornerRadius;
     // Colours arrive premultiplied by their alpha.
     vec4 tint;
@@ -32,7 +33,7 @@ void main()
 
     // Blurred content directly under this panel, with a little more saturation
     // and contrast, then the neutral tint.
-    vec2 uv = (panelOffset + local) / max(backdropSize, vec2(1.0));
+    vec2 uv = (panelOffset + local * backdropScale) / max(backdropSize, vec2(1.0));
     vec3 background = texture(source, clamp(uv, 0.0, 1.0)).rgb;
     float luma = dot(background, vec3(.2126, .7152, .0722));
     background = clamp(mix(vec3(luma), background, 1.16) * 1.05 - .025, 0.0, 1.0);

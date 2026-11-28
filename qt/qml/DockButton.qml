@@ -1,13 +1,14 @@
 import QtQuick
 import QtQuick.Controls
 
-// A round, solid dock button. Its menu open, it fills with the accent; a dot
+// A round dock button. Its menu open, it fills with the accent; a dot
 // marks a setting that differs from the default while the menu is closed.
 Button {
     id: button
     required property string glyph
     property bool active: false
     property bool marked: false
+    property bool glassBacked: false
     implicitWidth: 44
     implicitHeight: 44
     padding: 0
@@ -30,7 +31,8 @@ Button {
     background: Rectangle {
         radius: height / 2
         color: button.active ? (button.down ? Theme.accentPressed : Theme.accent)
-             : button.down ? Theme.press : button.hovered ? Theme.fieldHover : Theme.field
+             : button.down ? Theme.press : button.hovered ? Theme.fieldHover
+                           : button.glassBacked ? "transparent" : Theme.field
         border.width: button.visualFocus ? 1.5 : 0
         border.color: Theme.text
         Behavior on color { ColorAnimation { duration: 140 } }
@@ -44,7 +46,7 @@ Button {
             radius: 4.5
             color: Theme.accent
             border.width: 2
-            border.color: Theme.dock
+            border.color: Theme.glassFallback
         }
     }
 

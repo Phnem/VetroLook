@@ -344,6 +344,7 @@ int main(int argc, char *argv[])
     engine.setInitialProperties({{QStringLiteral("session"), QVariant::fromValue(&session)},
                                  {QStringLiteral("gallery"), QVariant::fromValue(&gallery)},
                                  {QStringLiteral("folders"), QVariant::fromValue(&folders)},
+                                 {QStringLiteral("usePreferences"), !parser.isSet(smoke) && !parser.isSet(capture)},
                                  {QStringLiteral("startLight"), parser.isSet(light)}});
 
     if (parser.isSet(smoke))

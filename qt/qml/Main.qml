@@ -8,6 +8,7 @@ Window {
     required property GalleryModel gallery
     required property FolderModel folders
     property bool startLight: false
+    property bool usePreferences: true
     readonly property bool floating: visibility === Window.Windowed
     readonly property bool viewing: session.state !== ViewerSession.Closed
     readonly property real cornerRadius: floating && GraphicsInfo.api !== GraphicsInfo.Software ? 26 : 0
@@ -24,16 +25,16 @@ Window {
     Component.onCompleted: {
         if (startLight)
             Theme.light = true
-        else if (prefs.theme.length > 0)
+        else if (usePreferences && prefs.theme.length > 0)
             Theme.light = prefs.theme === "light"
-        if (prefs.language.length > 0)
+        if (usePreferences && prefs.language.length > 0)
             Theme.russian = prefs.language === "ru"
         if (realLibrary) {
             gallery.sortField = prefs.sortField
             gallery.sortDescending = prefs.sortDescending
             gallery.hiddenClasses = prefs.hiddenClasses
         }
-        prefsReady = true
+        prefsReady = usePreferences
     }
 
     // Choices that should survive a restart; the demo gallery keeps none.
