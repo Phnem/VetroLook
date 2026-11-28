@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <fstream>
 #include <algorithm>
+#include <array>
 #include <chrono>
 namespace fs=std::filesystem;
 
@@ -141,6 +142,21 @@ std::mutex workMx;std::condition_variable workCv;
 std::deque<std::wstring> dirtyFolders;      // pending targeted re-scans
 std::set<std::wstring> dirtyPending;
 bool wantRescan=false,wantFullRebuild=false,wantDriveScan=false;
+using WatchClock=std::chrono::steady_clock;
+struct WatchRecovery{
+ WatchClock::time_point due=WatchClock::time_point::max();
+ WatchClock::time_point nextAllowed{};
+};
+std::array<WatchRecovery,26> watchRecovery{};
+
+void QueueWatchRecovery(wchar_t drive){
+ const auto now=WatchClock::now();
+ std::lock_guard lock(workMx);
+ auto& recovery=watchRecovery[drive-L'A'];
+ if(recovery.due==WatchClock::time_point::max())
+  recovery.due=(std::max)(now+std::chrono::seconds(30),recovery.nextAllowed);
+ workCv.notify_all();
+}
 
 void NotifyFolders(bool force=false){
  ULONGLONG now=GetTickCount64();
@@ -451,12 +467,14 @@ bool LoadCache(){
 // FindFirstFile per folder, not a walk) and drop anything that vanished; new
 // subtrees are only discovered by watchers or a full rebuild. This is what
 // "rescan" runs — no drive is walked end to end.
-void VerifyKnown(const std::unordered_set<wchar_t>& skip={}){
+void VerifyKnown(const std::unordered_set<wchar_t>& skip={},wchar_t onlyDrive=0){
  std::vector<std::wstring> paths;
  {std::lock_guard lock(mx);paths.reserve(folders.size());for(auto& [id,entry]:folders)paths.push_back(entry.path);}
  for(auto& path:paths){
   if(stopping)return;
-  if(!path.empty()&&skip.count(wchar_t(towupper(path[0]))))continue;
+  if(path.empty())continue;
+  const auto drive=wchar_t(towupper(path[0]));
+  if((onlyDrive&&drive!=onlyDrive)||skip.count(drive))continue;
   if(ExcludedFolder(L"\\"+NormalisePath(path)+L"\\")){RemoveFolder(path);continue;}
   if(GetFileAttributesW(path.c_str())==INVALID_FILE_ATTRIBUTES){RemoveFolder(path);continue;}
   FolderEntry entry;std::vector<PhotoEntry> photos;
@@ -481,6 +499,7 @@ void ScanNewGround(){
 
 // ------------------------------------------------------------ live watch --
 void RunWatcher(std::wstring root,int generation){
+ SetThreadPriority(GetCurrentThread(),THREAD_MODE_BACKGROUND_BEGIN);
  HANDLE dir=CreateFileW(root.c_str(),FILE_LIST_DIRECTORY,
   FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,
   FILE_FLAG_BACKUP_SEMANTICS|FILE_FLAG_OVERLAPPED,nullptr);
@@ -499,8 +518,14 @@ void RunWatcher(std::wstring root,int generation){
    if(stopping||generation!=watcherGeneration.load())CancelIoEx(dir,&operation);
    ok=GetOverlappedResult(dir,&operation,&got,TRUE);
   }
-  if(!ok||stopping)break;
-  if(!got){std::lock_guard lock(workMx);wantFullRebuild=true;workCv.notify_all();continue;}
+  if(stopping||generation!=watcherGeneration.load())break;
+  if((ok&&!got)||(!ok&&GetLastError()==ERROR_NOTIFY_ENUM_DIR)){
+   // The kernel lost this volume's notifications. Coalesce overflows while
+   // the watcher immediately goes back to accepting fresh events.
+   QueueWatchRecovery(root[0]);
+   continue;
+  }
+  if(!ok)break;
   size_t offset=0;
   while(offset<got){
    auto* info=(FILE_NOTIFY_INFORMATION*)(buffer.data()+offset);
@@ -540,6 +565,7 @@ void SpawnWatchers(){
 
 void ScannerLoop(){
  CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+ SetThreadPriority(GetCurrentThread(),THREAD_MODE_BACKGROUND_BEGIN);
  scanning=true;
  bool hadCache=LoadCache();
  cacheReady=true;workCv.notify_all();
@@ -569,6 +595,7 @@ void ScannerLoop(){
  scanning=false;NotifyFolders(true);NotifyProgress();
  while(!stopping){
   std::wstring dirty;bool doRescan=false,doFull=false,doDrives=false;
+  wchar_t recoveryDrive=0;
   {
    std::unique_lock lock(workMx);
    workCv.wait_for(lock,std::chrono::milliseconds(400),[]{
@@ -579,6 +606,17 @@ void ScannerLoop(){
    doRescan=wantRescan;wantRescan=false;
    doFull=wantFullRebuild;wantFullRebuild=false;
    doDrives=wantDriveScan;wantDriveScan=false;
+   if(!doFull){
+    const auto now=WatchClock::now();
+    for(size_t i=0;i<watchRecovery.size();++i){
+     auto& recovery=watchRecovery[i];
+     if(now<recovery.due)continue;
+     recovery.due=WatchClock::time_point::max();
+     recovery.nextAllowed=now+std::chrono::minutes(20);
+     recoveryDrive=wchar_t(L'A'+i);
+     break;
+    }
+   }
   }
   if(!dirty.empty()){
    WaitWhilePaused();
@@ -589,7 +627,7 @@ void ScannerLoop(){
   }
   if(doFull){
    scanning=true;NotifyFolders();
-   {std::lock_guard lock(mx);folders.clear();photosByFolder.clear();knownPhotos=0;}
+   {std::lock_guard lock(mx);folders.clear();photosByFolder.clear();folderIdByPath.clear();knownPhotos=0;}
    ScanNewGround();SaveCache();
    scanning=false;NotifyFolders(true);NotifyProgress();
   }else if(doRescan){
@@ -599,6 +637,22 @@ void ScannerLoop(){
    scanning=false;NotifyFolders(true);NotifyProgress();
   }
   if(doDrives)SpawnWatchers();
+  if(recoveryDrive){
+   for(const auto& drive:LocalDrives()){
+    if(drive[0]!=recoveryDrive)continue;
+    WaitWhilePaused();
+    if(stopping)break;
+    if(!TryUsnCatchUp(recoveryDrive)){
+     // No readable journal. Keep the catalog available and repair only this
+     // volume, preserving cached identities where the files still exist.
+     VerifyKnown({},recoveryDrive);
+     WalkTree(drive);
+    }
+    SaveCache();
+    NotifyFolders(true);NotifyProgress();
+    break;
+   }
+  }
  }
  CoUninitialize();
 }
