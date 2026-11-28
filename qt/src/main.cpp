@@ -259,14 +259,16 @@ int checkVideo(QQuickWindow *window)
         qCritical() << "Video playback did not start:" << (surface ? surface->errorText() : QString());
         return 1;
     }
-    const QImage image = window->grabWindow();
-    int darkest = 255, brightest = 0;
-    for (int x = image.width() / 5; x < image.width() * 4 / 5; x += 8) {
-        const int brightness = qGray(image.pixel(x, image.height() / 2));
-        darkest = std::min(darkest, brightness);
-        brightest = std::max(brightest, brightness);
-    }
-    if (brightest - darkest < 60) {
+    if (!waitFor([&] {
+            const QImage image = window->grabWindow();
+            int darkest = 255, brightest = 0;
+            for (int x = image.width() / 5; x < image.width() * 4 / 5; x += 8) {
+                const int brightness = qGray(image.pixel(x, image.height() / 2));
+                darkest = std::min(darkest, brightness);
+                brightest = std::max(brightest, brightness);
+            }
+            return brightest - darkest >= 60;
+        })) {
         qCritical() << "Video presentation did not contain the expected test pattern.";
         return 1;
     }

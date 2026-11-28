@@ -260,9 +260,10 @@ bool VideoPreview::renderD3D11(void *texture)
 
 bool VideoPreview::renderOpenGL(int fbo, int width, int height)
 {
-    int noWait = 0;
+    int noWait = 0, flipY = 1;
     mpv_opengl_fbo target{fbo, width, height, 0};
     mpv_render_param params[] = {{MPV_RENDER_PARAM_OPENGL_FBO, &target},
+                                {MPV_RENDER_PARAM_FLIP_Y, &flipY},
                                 {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &noWait}, {}};
     return data_->api.render(data_->renderer, params) >= 0;
 }
