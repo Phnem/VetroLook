@@ -468,8 +468,12 @@ int main(int argc, char *argv[])
     if (engineBackend && !engineBackend->initialId().isEmpty())
         session.open(engineBackend->initialId());
 #ifdef VETRO_QT_HAS_VIDEO
-    if (parser.isSet(videoSmoke))
-        return checkVideo(window);
+    if (parser.isSet(videoSmoke)) {
+        QTimer::singleShot(3500, &app, [window] {
+            QCoreApplication::exit(checkVideo(window));
+        });
+        return app.exec();
+    }
 #endif
     if (parser.isSet(smartReport) && engineBackend)
         return reportSmart(*engineBackend, parser.value(smartReport).toInt());
