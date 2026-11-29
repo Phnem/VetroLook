@@ -16,6 +16,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextStream>
+#include <QWheelEvent>
 #include <cmath>
 #include <memory>
 
@@ -389,6 +390,12 @@ private:
             ensureActive();
             QTest::mouseClick(window_, Qt::LeftButton, Qt::NoModifier, sceneRect(control).center().toPoint());
         };
+        const auto wheelAt = [this](QQuickItem *control, int delta) {
+            const QPointF point = sceneRect(control).center();
+            QWheelEvent event(point, window_->mapToGlobal(point.toPoint()), QPoint(), QPoint(0, delta),
+                              Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(window_, &event);
+        };
         auto *info = item("informationButton", viewer_);
         auto *panel = item("informationPanel", viewer_);
         auto *theme = engine_.singletonInstance<QObject *>("VetroLook.Shell", "Theme");
@@ -516,6 +523,18 @@ private:
             auto *ruler = item("editorAngleRuler", viewer_);
             check(ruler && waitFor([&] { return ruler->isVisible(); }) && ruler->property("minimum").toInt() == -180
                   && ruler->property("maximum").toInt() == 180, "Rotate shows the signed ruler in the lower dock");
+            if (ruler && ruler->isVisible()) {
+                QTest::mouseMove(window_, sceneRect(ruler).center().toPoint(), 20);
+                key(Qt::Key_Up);
+                check(!ruler->hasActiveFocus() && waitFor([&] { return ruler->property("value").toInt() == 1; }),
+                      "an arrow adjusts the hovered rotation ruler without assigning focus");
+                wheelAt(ruler, -120);
+                check(waitFor([&] { return ruler->property("value").toInt() == 0; }),
+                      "the wheel returns the rotation ruler by one tick");
+                QTest::mouseMove(window_, QPoint(20, window_->height() / 2), 20);
+                key(Qt::Key_Right);
+                check(ruler->property("value").toInt() == 0, "the rotation ruler releases keyboard arrows outside its bounds");
+            }
             if (!shots_.isEmpty())
                 grab("viewer-edit-rotate");
             check(pick("editorOptions", "editorOption-left") && waitFor([&] {
@@ -571,11 +590,24 @@ private:
             check(pick("editorShapeChoice", "editorOption-dashed") && editor
                   && editor->property("shape").toInt() == PhotoEdits::DashedRectangle,
                   "the shape menu offers a dashed rectangle");
+            if (toolOptions)
+                waitFor([&] { return !toolOptions->isVisible(); });
             click(item("editorBrushSize", viewer_));
             auto *brush = item("editorBrushRuler", viewer_);
             check(brush && waitFor([&] { return brush->isVisible(); })
                   && brush->property("minimum").toInt() == 1 && brush->property("maximum").toInt() == 20,
                   "the brush ruler spans sizes 1 through 20");
+            if (brush && toolOptions && waitFor([&] { return toolOptions->property("progress").toDouble() > .998; })) {
+                const int size = brush->property("value").toInt();
+                QTest::mouseMove(window_, sceneRect(brush).center().toPoint(), 20);
+                check(waitFor([&] { return brush->property("hovered").toBool(); }), "the pointer enters the open brush ruler");
+                wheelAt(brush, 240);
+                check(waitFor([&] { return brush->property("value").toInt() == size + 2; }),
+                      "two wheel notches add two ticks on the brush ruler");
+                key(Qt::Key_Left);
+                check(waitFor([&] { return brush->property("value").toInt() == size + 1; }),
+                      "the arrow adjusts the hovered brush ruler after editing a Hex colour");
+            }
             edits->mark(PhotoEdits::DashedRectangle, {QPointF(.1, .1), QPointF(.9, .9)}, Qt::red, .02);
             click(cancel);
             check(normalChrome && expanded() && !edits->dirty(), "cancelling Select removes its provisional marks");

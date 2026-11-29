@@ -15,6 +15,10 @@ Column {
     signal inkPicked(color colour)
 
     spacing: 9
+    onVisibleChanged: {
+        if (!visible && hexField?.focus)
+            hexField.focus = false
+    }
 
     function load(colour) {
         ink = colour

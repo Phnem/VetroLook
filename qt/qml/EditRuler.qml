@@ -11,6 +11,7 @@ FocusScope {
     property int minorTickHeight: 14
     property real spacing: 14
     readonly property bool moving: track.moving
+    readonly property bool hovered: hover.hovered
     readonly property color tickColor: Theme.text
     signal adjusted(int value)
 
@@ -20,8 +21,8 @@ FocusScope {
     readonly property int minimumValue: minimum
     readonly property int maximumValue: maximum
     readonly property int stepSize: step
-    Accessible.onIncreaseAction: setFromOffset((value - minimum + step) / step * spacing)
-    Accessible.onDecreaseAction: setFromOffset((value - minimum - step) / step * spacing)
+    Accessible.onIncreaseAction: stepBy(1)
+    Accessible.onDecreaseAction: stepBy(-1)
 
     function offsetFor(number) {
         return Math.max(minimum, Math.min(maximum, number)) - minimum
@@ -42,6 +43,10 @@ FocusScope {
     function stopFlick() {
         track?.cancelFlick()
     }
+    function stepBy(ticks) {
+        stopFlick()
+        setFromOffset(((value - minimum) / step + ticks) * spacing)
+    }
     onValueChanged: align()
     onTickColorChanged: marks.requestPaint()
     Component.onCompleted: track.contentX = offsetFor(value) / step * spacing
@@ -52,8 +57,25 @@ FocusScope {
             event.accepted = true
         }
     }
-    Keys.onLeftPressed: setFromOffset((value - minimum - step) / step * spacing)
-    Keys.onRightPressed: setFromOffset((value - minimum + step) / step * spacing)
+    Keys.onLeftPressed: stepBy(-1)
+    Keys.onDownPressed: stepBy(-1)
+    Keys.onRightPressed: stepBy(1)
+    Keys.onUpPressed: stepBy(1)
+
+    HoverHandler {
+        id: hover
+        onHoveredChanged: if (!hovered) wheel.remainder = 0
+    }
+    Shortcut {
+        sequences: ["Left", "Down"]
+        enabled: ruler.visible && ruler.enabled && ruler.hovered
+        onActivated: ruler.stepBy(-1)
+    }
+    Shortcut {
+        sequences: ["Right", "Up"]
+        enabled: ruler.visible && ruler.enabled && ruler.hovered
+        onActivated: ruler.stepBy(1)
+    }
 
     Flickable {
         id: track
@@ -119,15 +141,20 @@ FocusScope {
         }
     }
     WheelHandler {
+        id: wheel
+        property int remainder: 0
         target: null
         onWheel: event => {
             const delta = event.angleDelta.y || event.angleDelta.x
             if (delta === 0)
                 return
-            track.cancelFlick()
-            ruler.setFromOffset((ruler.value - ruler.minimum) / ruler.step * ruler.spacing
-                                + Math.sign(delta) * ruler.spacing)
             event.accepted = true
+            remainder += delta
+            const ticks = Math.trunc(remainder / 120)
+            if (ticks) {
+                remainder -= ticks * 120
+                ruler.stepBy(ticks)
+            }
         }
     }
 }

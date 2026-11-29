@@ -31,6 +31,7 @@
 #include <QEventLoop>
 #include <QTest>
 #include <QTimer>
+#include <QWheelEvent>
 #include <cstdio>
 #include <exception>
 #include <functional>
@@ -325,12 +326,35 @@ int checkVideo(QQuickWindow *window)
         qCritical() << "The speed ruler did not open.";
         return 1;
     }
-    click(speedRuler);
-    speedRuler->forceActiveFocus(Qt::TabFocusReason);
-    QTest::keyClick(window, Qt::Key_Home);
     const auto speedIs = [&](double rate) {
         return qAbs(surface->property("speed").toDouble() - rate) < .001;
     };
+    window->requestActivate();
+    if (!QTest::qWaitForWindowActive(window, 3000)) {
+        qCritical() << "The video window did not become active for the hover shortcut.";
+        return 1;
+    }
+    const QPointF speedCentre = speedRuler->mapToScene(QPointF(speedRuler->width() / 2, speedRuler->height() / 2));
+    QTest::mouseMove(window, speedCentre.toPoint(), 20);
+    if (!waitFor([&] { return speedRuler->property("hovered").toBool(); })) {
+        qCritical() << "The pointer did not enter the speed ruler.";
+        return 1;
+    }
+    QTest::keyClick(window, Qt::Key_Right);
+    if (speedRuler->hasActiveFocus() || !waitFor([&] { return speedIs(1.05); })) {
+        qCritical() << "The hovered speed ruler did not respond without keyboard focus.";
+        return 1;
+    }
+    QWheelEvent speedWheel(speedCentre, window->mapToGlobal(speedCentre.toPoint()), QPoint(), QPoint(0, -120),
+                           Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(window, &speedWheel);
+    if (!waitFor([&] { return speedIs(1); })) {
+        qCritical() << "The mouse wheel did not change playback speed by one tick.";
+        return 1;
+    }
+    click(speedRuler);
+    speedRuler->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(window, Qt::Key_Home);
     if (!waitFor([&] { return speedIs(.5); })) {
         qCritical() << "The speed ruler did not reach 0.5x:" << surface->property("speed")
                     << "ruler focus:" << speedRuler->hasActiveFocus();
