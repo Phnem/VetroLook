@@ -26,13 +26,16 @@ FocusScope {
     property bool sliding: false
     property real slideProgress: 0
     property rect outgoingBounds
-    property int outgoingTurns: 0
+    property real outgoingAngle: 0
     property string openPanel: ""
     property var detailRows: []
     property string notification: ""
     readonly property bool editing: editorLoader.active
     readonly property bool hasEdits: editing && edits.dirty
-    readonly property bool operatingTool: editorLoader.item?.operating ?? false
+    readonly property string toolMode: editorLoader.item?.tool ?? ""
+    property int pendingTurns: 0
+    property real pendingEditorAngle: 0
+    readonly property bool rotationInProgress: rotationMotion.running || Math.abs(rotationMotion.angle) > .01
     signal closeRequested()
 
     readonly property bool video: session.videoPath.length > 0
@@ -41,20 +44,37 @@ FocusScope {
     readonly property bool failed: session.state === ViewerSession.Failed
                                    || (player?.errorText.length ?? 0) > 0
     readonly property size natural: editing ? edits.size : session.frameSize
-    readonly property int displayedTurns: editing ? 0 : turns
-    readonly property bool sideways: displayedTurns % 2 !== 0
-    readonly property real shownWidth: sideways ? natural.height : natural.width
-    readonly property real shownHeight: sideways ? natural.width : natural.height
+    readonly property real visibleAngle: (editing ? 0 : turns * 90) + rotationMotion.angle
+    readonly property real cosine: Math.abs(Math.cos(visibleAngle * Math.PI / 180))
+    readonly property real sine: Math.abs(Math.sin(visibleAngle * Math.PI / 180))
+    readonly property real shownWidth: natural.width * cosine + natural.height * sine
+    readonly property real shownHeight: natural.height * cosine + natural.width * sine
+    property real toolTop: toolMode.length > 0 ? 70 : 0
+    property real toolBottom: toolMode === "rotate" ? 112 : toolMode.length > 0 ? 16 : 0
+    property real toolSide: toolMode.length > 0 ? 16 : 0
+    readonly property real viewWidth: Math.max(1, width - 2 * toolSide)
+    readonly property real viewHeight: Math.max(1, height - toolTop - toolBottom)
+    readonly property real centreY: (height + toolTop - toolBottom) / 2
     readonly property real fitScale: shownWidth > 0 && shownHeight > 0
-        ? Math.min(width / shownWidth, height / shownHeight) : 1
-    readonly property real pixelScale: fitScale * zoom
+        ? Math.min(viewWidth / shownWidth, viewHeight / shownHeight) : 1
+    readonly property real pixelScale: fitScale * zoom * rotationMotion.scaleFactor
     readonly property bool fitted: Math.abs(zoomGoal - 1) < .001
     readonly property real coverZoom: shownWidth > 0 && shownHeight > 0
-        ? Math.max(width / shownWidth, height / shownHeight) / fitScale : 1
+        ? Math.max(viewWidth / shownWidth, viewHeight / shownHeight) / fitScale : 1
     readonly property real minZoom: Math.min(1, .1 / fitScale)
     readonly property real maxZoom: Math.max(1, 16 / fitScale)
     readonly property bool wide: width >= 1100
     readonly property rect photoBounds: Qt.rect(photoFrame.x, photoFrame.y, photoFrame.width, photoFrame.height)
+
+    Behavior on toolTop { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+    Behavior on toolBottom { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+    Behavior on toolSide { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
+
+    PhotoRotation {
+        id: rotationMotion
+        dragging: editorLoader.item?.scrubbing ?? false
+        onCompleted: viewer.commitRotation()
+    }
 
     component AccentSlider: Slider {
         id: slider
@@ -90,8 +110,8 @@ FocusScope {
     Spring { id: panY; target: viewer.panGoal.y; stiffness: 820; dampingRatio: 1; precision: .15 }
 
     function clampPan(point, scale) {
-        const x = Math.max(0, (shownWidth * fitScale * scale - width) / 2)
-        const y = Math.max(0, (shownHeight * fitScale * scale - height) / 2)
+        const x = Math.max(0, (shownWidth * fitScale * scale - viewWidth) / 2)
+        const y = Math.max(0, (shownHeight * fitScale * scale - viewHeight) / 2)
         return Qt.point(Math.max(-x, Math.min(x, point.x)), Math.max(-y, Math.min(y, point.y)))
     }
     function setView(scale, point, snap) {
@@ -108,7 +128,7 @@ FocusScope {
     function zoomTo(value, anchor) {
         const next = Math.max(minZoom, Math.min(maxZoom, value))
         const factor = next / zoomGoal
-        const centre = Qt.point(width / 2, height / 2)
+        const centre = Qt.point(width / 2, centreY)
         const from = anchor === undefined ? centre : anchor
         const moved = Qt.point(from.x - centre.x - (from.x - centre.x - panGoal.x) * factor,
                                from.y - centre.y - (from.y - centre.y - panGoal.y) * factor)
@@ -127,11 +147,39 @@ FocusScope {
             fit()
     }
     function rotate(step) {
-        if (editing)
-            edits.rotate(step)
-        else
-            turns = (turns + step + 4) % 4
+        if (!ready || toolMode.length > 0)
+            return
+        if (pendingEditorAngle !== 0)
+            commitRotation()
+        pendingTurns += step
+        fit()
+        rotationMotion.animate(pendingTurns * 90)
+    }
+    function finishEditorRotation(angle, accepted) {
+        pendingEditorAngle = accepted ? angle : 0
+        rotationMotion.animate(pendingEditorAngle)
+    }
+    function commitRotation() {
+        if (pendingEditorAngle !== 0) {
+            edits.rotateDegrees(pendingEditorAngle)
+            pendingEditorAngle = 0
+        } else if (pendingTurns !== 0) {
+            if (editing)
+                edits.rotate(pendingTurns)
+            else
+                turns = ((turns + pendingTurns) % 4 + 4) % 4
+            pendingTurns = 0
+        } else {
+            return
+        }
+        rotationMotion.reset()
         fit(true)
+    }
+    onToolModeChanged: {
+        if (toolMode.length > 0) {
+            commitRotation()
+            rotationMotion.reset()
+        }
     }
     function stopSlide() {
         slideMotion.stop()
@@ -151,7 +199,7 @@ FocusScope {
         stopSlide()
         if (smoothStrip && ready && !hidePhoto) {
             outgoingBounds = photoBounds
-            outgoingTurns = displayedTurns
+            outgoingAngle = visibleAngle
             outgoing.image = photoFrame.image
             slideProgress = 0
             waitingForSlide = true
@@ -195,6 +243,7 @@ FocusScope {
             openPanel = ""
             return
         }
+        commitRotation()
         if (!editing) {
             edits.begin(session.frame, session.filePath, turns)
             editorLoader.active = true
@@ -235,6 +284,9 @@ FocusScope {
                     viewer.stopSlide()
                 viewer.viewedId = viewer.session.currentId
                 viewer.openPanel = ""
+                viewer.pendingTurns = 0
+                viewer.pendingEditorAngle = 0
+                rotationMotion.reset()
                 editorLoader.active = false
                 edits.discard()
                 viewer.turns = 0
@@ -258,6 +310,13 @@ FocusScope {
     Keys.onPressed: event => {
         if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
             return
+        if (toolMode.length > 0) {
+            if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace) {
+                editorLoader.item.finishTool(false)
+                event.accepted = true
+            }
+            return
+        }
         if (event.key === Qt.Key_Space && player) {
             player.togglePlayback()
             showChrome()
@@ -293,13 +352,18 @@ FocusScope {
     }
     Shortcut {
         sequences: [StandardKey.Copy]
-        enabled: viewer.visible && viewer.ready && !edits.busy
+        enabled: viewer.visible && viewer.ready && !edits.busy && viewer.toolMode.length === 0
         onActivated: viewer.copyPhoto()
     }
     Shortcut {
         sequence: "Ctrl+Shift+S"
-        enabled: viewer.visible && viewer.hasEdits && !edits.busy
+        enabled: viewer.visible && viewer.hasEdits && !edits.busy && viewer.toolMode.length === 0
         onActivated: editorLoader.item.save()
+    }
+    Shortcut {
+        sequences: [StandardKey.Undo]
+        enabled: viewer.visible && viewer.editing && edits.canUndo && !edits.busy
+        onActivated: edits.undo()
     }
 
     HoverHandler {
@@ -369,7 +433,7 @@ FocusScope {
             y: viewer.outgoingBounds.y
             width: viewer.outgoingBounds.width
             height: viewer.outgoingBounds.height
-            rotation: viewer.outgoingTurns * 90
+            rotation: viewer.outgoingAngle
         }
         FrameView {
             id: photoFrame
@@ -381,8 +445,8 @@ FocusScope {
             height: viewer.natural.height * viewer.pixelScale
             x: (viewer.width - width) / 2 + viewer.pan.x
                + (viewer.sliding ? viewer.direction * 36 * (1 - viewer.slideProgress) : 0)
-            y: (viewer.height - height) / 2 + viewer.pan.y
-            rotation: viewer.displayedTurns * 90
+            y: viewer.centreY - height / 2 + viewer.pan.y
+            rotation: viewer.visibleAngle
             Accessible.role: Accessible.Graphic
             Accessible.name: viewer.session.title
         }
@@ -405,7 +469,7 @@ FocusScope {
         cursorShape: viewer.zoom > 1 ? (pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : Qt.ArrowCursor
         onPressed: mouse => {
             viewer.forceActiveFocus()
-            if (!viewer.operatingTool)
+            if (viewer.toolMode.length === 0)
                 viewer.openPanel = ""
             grabbed = Qt.point(mouse.x, mouse.y)
             from = viewer.panGoal
@@ -416,7 +480,7 @@ FocusScope {
                                                 viewer.zoomGoal)
         }
         onDoubleClicked: {
-            if (viewer.ready)
+            if (viewer.ready && viewer.toolMode.length === 0)
                 viewer.toggleFill()
         }
         onWheel: wheel => {
@@ -439,431 +503,440 @@ FocusScope {
         id: chrome
         objectName: "viewerChrome"
         anchors.fill: parent
-        opacity: viewer.chromeShown ? 1 : 0
+        opacity: viewer.chromeShown || viewer.toolMode.length > 0 ? 1 : 0
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: 200 } }
 
-        MouseArea {
-            width: parent.width
-            height: 72
-            onPressed: viewer.window.startSystemMove()
-            onDoubleClicked: windowActions.toggleMaximized()
-        }
+        Item {
+            objectName: "viewerNormalChrome"
+            anchors.fill: parent
+            opacity: viewer.toolMode.length === 0 ? 1 : 0
+            visible: opacity > .003
+            enabled: viewer.toolMode.length === 0
+            Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
-        Text {
-            id: title
-            objectName: "photoTitle"
-            y: 15
-            x: 150
-            width: parent.width - 300
-            horizontalAlignment: Text.AlignHCenter
-            elide: Text.ElideMiddle
-            text: viewer.session.title
-            color: Theme.text
-            style: Text.Raised
-            styleColor: Theme.light ? "#80ffffff" : "#80000000"
-            font.family: Theme.uiFont
-            font.pixelSize: 16
-            font.weight: Font.DemiBold
-        }
-        Text {
-            y: 40
-            x: title.x
-            width: title.width
-            horizontalAlignment: Text.AlignHCenter
-            visible: viewer.ready
-            text: ("%1 × %2   •   %3%").arg(viewer.natural.width).arg(viewer.natural.height)
-                      .arg(Math.round(viewer.pixelScale * Screen.devicePixelRatio * 100))
-            color: Theme.dim
-            style: Text.Raised
-            styleColor: title.styleColor
-            font.family: Theme.uiFont
-            font.pixelSize: 11
-            font.weight: Font.DemiBold
-        }
-
-        GlassPanel {
-            objectName: "backPanel"
-            frost: frost
-            x: 14
-            y: 14
-            width: 44
-            height: 44
-            IconButton {
-                anchors.centerIn: parent
-                text: Theme.tr("Back", "Назад")
-                glyph: "back"
-                onClicked: viewer.closeRequested()
+            MouseArea {
+                width: parent.width
+                height: 72
+                onPressed: viewer.window.startSystemMove()
+                onDoubleClicked: windowActions.toggleMaximized()
             }
-        }
 
-        WindowActions {
-            id: windowActions
-            frost: frost
-            window: viewer.window
-            x: viewer.width - width - 14
-            y: 14
-        }
-
-        GlassPanel {
-            objectName: "previousPanel"
-            frost: frost
-            x: 14
-            y: Math.round((viewer.height - height) / 2)
-            width: 44
-            height: 44
-            IconButton {
-                anchors.centerIn: parent
-                text: Theme.tr("Previous photo", "Предыдущее фото")
-                glyph: "back"
-                enabled: viewer.session.currentRow > 0
-                onClicked: viewer.navigate(viewer.session.currentRow - 1, false)
-            }
-        }
-        GlassPanel {
-            objectName: "nextPanel"
-            frost: frost
-            x: viewer.width - width - 14
-            y: Math.round((viewer.height - height) / 2)
-            width: 44
-            height: 44
-            IconButton {
-                anchors.centerIn: parent
-                text: Theme.tr("Next photo", "Следующее фото")
-                glyph: "chevron"
-                enabled: viewer.session.currentRow >= 0 && viewer.session.currentRow < viewer.gallery.count - 1
-                onClicked: viewer.navigate(viewer.session.currentRow + 1, false)
-            }
-        }
-
-        GlassPanel {
-            objectName: "zoomPanel"
-            frost: frost
-            visible: viewer.wide && !viewer.video
-            x: 14
-            y: dock.y
-            width: 236
-            height: 44
-
-            IconButton {
-                x: 6
-                y: 2
-                width: 36
-                text: Theme.tr("Zoom out", "Уменьшить")
-                glyph: "minus"
-                onClicked: viewer.zoomTo(viewer.zoomGoal / 1.35)
-            }
-            AccentSlider {
-                x: 44
-                y: 4
-                width: 148
-                height: 36
-                Accessible.name: Theme.tr("Zoom", "Масштаб")
-                value: Math.log(viewer.zoomGoal / viewer.minZoom) / Math.log(viewer.maxZoom / viewer.minZoom)
-                onMoved: viewer.zoomTo(viewer.minZoom * Math.pow(viewer.maxZoom / viewer.minZoom, value))
-            }
-            IconButton {
-                x: 194
-                y: 2
-                width: 36
-                text: Theme.tr("Zoom in", "Увеличить")
-                glyph: "plus"
-                onClicked: viewer.zoomTo(viewer.zoomGoal * 1.35)
-            }
-        }
-
-        GlassPanel {
-            id: dock
-            objectName: "actionDock"
-            frost: frost
-            x: Math.round((viewer.width - width) / 2)
-            y: filmstrip.y - height - 12
-            width: 252
-            height: 44
-            visible: !viewer.video
-
-            Row {
-                anchors.centerIn: parent
-                IconButton {
-                    objectName: "informationButton"
-                    text: Theme.tr("Information", "Информация")
-                    glyph: "info"
-                    enabled: viewer.ready
-                    selected: viewer.openPanel === "info"
-                    onClicked: viewer.toggleInformation()
-                }
-                IconButton {
-                    objectName: "copyButton"
-                    text: Theme.tr("Copy photo", "Копировать фото")
-                    glyph: "copy"
-                    enabled: viewer.ready && !edits.busy
-                    onClicked: viewer.copyPhoto()
-                }
-                IconButton {
-                    objectName: "favouriteButton"
-                    text: viewer.session.favourite ? Theme.tr("Remove from favourites", "Убрать из избранного")
-                                                     : Theme.tr("Add to favourites", "Добавить в избранное")
-                    glyph: "heart"
-                    enabled: viewer.ready
-                    selected: viewer.session.favourite
-                    onClicked: viewer.session.toggleFavourite()
-                }
-                IconButton {
-                    text: Theme.tr("Rotate", "Повернуть")
-                    glyph: "rotate"
-                    enabled: viewer.ready
-                    onClicked: viewer.rotate(1)
-                }
-                IconButton {
-                    text: viewer.fitted ? Theme.tr("Fill window", "Заполнить окно")
-                                        : Theme.tr("Fit entire photo", "Вместить фото целиком")
-                    glyph: viewer.fitted ? "expand" : "compress"
-                    enabled: viewer.ready
-                    onClicked: viewer.toggleFill()
-                }
-                IconButton {
-                    text: Theme.tr("More actions", "Другие действия")
-                    glyph: "dots"
-                    selected: viewer.openPanel === "more"
-                    onClicked: viewer.openPanel = selected ? "" : "more"
-                }
-            }
-        }
-
-        GlassPanel {
-            objectName: "playbackDock"
-            frost: frost
-            visible: viewer.video
-            x: Math.round((viewer.width - width) / 2)
-            y: dock.y
-            width: Math.min(500, viewer.width - 48)
-            height: 44
-
-            IconButton {
-                id: playPause
-                anchors.left: parent.left
-                anchors.leftMargin: 4
-                anchors.verticalCenter: parent.verticalCenter
-                glyph: viewer.player?.paused ? "play" : "pause"
-                text: viewer.player?.paused ? Theme.tr("Play", "Воспроизвести") : Theme.tr("Pause", "Пауза")
-                enabled: viewer.player?.playingVideo === true
-                onClicked: viewer.player.togglePlayback()
-            }
-            AccentSlider {
-                id: timeline
-                anchors.left: playPause.right
-                anchors.right: clock.left
-                anchors.verticalCenter: parent.verticalCenter
-                from: 0
-                to: Math.max(1, viewer.player?.duration ?? 0)
-                value: viewer.player?.position ?? 0
-                live: false
-                enabled: viewer.player?.duration > 0
-                Accessible.name: Theme.tr("Seek", "Позиция воспроизведения")
-                onMoved: viewer.player.seek(value)
+            Text {
+                id: title
+                objectName: "photoTitle"
+                y: 15
+                x: 150
+                width: parent.width - 300
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideMiddle
+                text: viewer.session.title
+                color: "#ffffff"
+                style: Text.Outline
+                styleColor: "#b0000000"
+                font.family: Theme.uiFont
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
             }
             Text {
-                id: clock
-                anchors.right: parent.right
-                anchors.rightMargin: 12
-                anchors.verticalCenter: parent.verticalCenter
-                text: viewer.timeLabel(viewer.player?.position ?? 0) + " / "
-                      + viewer.timeLabel(viewer.player?.duration ?? 0)
-                color: Theme.text
+                y: 40
+                x: title.x
+                width: title.width
+                horizontalAlignment: Text.AlignHCenter
+                visible: viewer.ready
+                text: ("%1 × %2   •   %3%").arg(viewer.natural.width).arg(viewer.natural.height)
+                          .arg(Math.round(viewer.pixelScale * Screen.devicePixelRatio * 100))
+                color: "#eeffffff"
+                style: Text.Outline
+                styleColor: title.styleColor
                 font.family: Theme.uiFont
+                font.pixelSize: 11
+                font.weight: Font.DemiBold
             }
-        }
 
-        GlassPanel {
-            objectName: "editPanel"
-            frost: frost
-            visible: !viewer.video
-            x: viewer.width - width - 14
-            y: dock.y
-            width: 100
-            height: 44
-            LabelButton {
-                objectName: "editButton"
-                anchors.fill: parent
-                anchors.margins: 4
-                text: "Edit"
-                selected: viewer.openPanel === "edit"
-                enabled: viewer.ready
-                onClicked: viewer.startEditing()
-            }
-        }
-
-        GlassPanel {
-            id: filmstrip
-            objectName: "filmstrip"
-            frost: frost
-            x: Math.round((viewer.width - width) / 2)
-            y: viewer.height - height - 14
-            width: Math.min(818, viewer.width - 28)
-            height: 92
-
-            ListView {
-                id: strip
-                objectName: "filmstripList"
-                anchors.fill: parent
-                anchors.margins: 10
-                orientation: ListView.Horizontal
-                spacing: 6
-                clip: true
-                reuseItems: true
-                boundsBehavior: Flickable.StopAtBounds
-                // No thumbnails are requested while the viewer is closed.
-                model: viewer.visible ? viewer.gallery : null
-
-                highlightRangeMode: ListView.ApplyRange
-                preferredHighlightBegin: (width - 118) / 2
-                preferredHighlightEnd: (width + 118) / 2
-                highlightMoveDuration: 0
-                highlightResizeDuration: 0
-
-                NumberAnimation {
-                    id: stripMotion
-                    target: strip
-                    property: "contentX"
-                    duration: 185
-                    easing.type: Easing.OutCubic
-                }
-                onMovementStarted: stripMotion.stop()
-
-                function showCurrent() {
-                    const row = viewer.session.currentRow
-                    if (row < 0 || row >= count)
-                        return
-                    stripMotion.stop()
-                    const start = contentX
-                    const smooth = viewer.smoothStrip && Math.abs(currentIndex - row) === 1 && !moving
-                    viewer.smoothStrip = false
-                    currentIndex = row
-                    forceLayout()
-                    positionViewAtIndex(row, ListView.Center)
-                    const end = contentX
-                    if (smooth && Math.abs(start - end) > 1) {
-                        contentX = start
-                        stripMotion.from = start
-                        stripMotion.to = end
-                        stripMotion.start()
-                    }
-                }
-                onCountChanged: Qt.callLater(showCurrent)
-                onWidthChanged: Qt.callLater(showCurrent)
-
-                delegate: Item {
-                    id: slide
-                    required property string assetId
-                    required property string name
-                    required property url thumbnail
-                    readonly property bool current: assetId === viewer.session.currentId
-                    width: current ? 118 : 34
-                    height: 72
-                    Accessible.role: Accessible.ListItem
-                    Accessible.name: name
-
-                    RoundedImage {
-                        id: preview
-                        anchors.fill: parent
-                        radius: 8
-                        source: slide.thumbnail
-                        sourceSize: Qt.size(192, 168)
-                    }
-                    Icon {
-                        anchors.centerIn: parent
-                        name: "play"
-                        visible: preview.missingVideoCover
-                    }
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: 8
-                        color: "transparent"
-                        border.width: slide.current ? 2 : 0
-                        border.color: "#f2ffffff"
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: viewer.navigate(viewer.gallery.rowOf(slide.assetId), false)
-                    }
+            GlassPanel {
+                objectName: "backPanel"
+                frost: frost
+                x: 14
+                y: 14
+                width: 44
+                height: 44
+                IconButton {
+                    anchors.centerIn: parent
+                    text: Theme.tr("Back", "Назад")
+                    glyph: "back"
+                    onClicked: viewer.closeRequested()
                 }
             }
-        }
 
-        Popover {
-            objectName: "informationPanel"
-            z: 2
-            frost: frost
-            open: viewer.openPanel === "info"
-            x: Math.round((viewer.width - width) / 2)
-            y: dock.y - height - 10
-            width: Math.min(Math.max(detailsGrid.implicitWidth, copyPath.implicitWidth) + padding * 2,
-                            450, viewer.width - 28)
-            height: detailsColumn.implicitHeight + padding * 2
-            padding: 14
-            onDismissed: viewer.openPanel = ""
-            Column {
-                id: detailsColumn
-                width: parent.width
-                spacing: 6
-                GridLayout {
-                    id: detailsGrid
-                    width: parent.width
-                    columns: 2
-                    columnSpacing: 14
-                    rowSpacing: 6
-                    Repeater {
-                        model: viewer.detailRows.length * 2
-                        Text {
-                            required property int index
-                            Layout.fillWidth: index % 2 === 1
-                            Layout.minimumWidth: index % 2 === 1 ? 0 : implicitWidth
-                            text: index % 2 === 0 ? viewer.detailRows[index >> 1].label : viewer.detailRows[index >> 1].value
-                            textFormat: Text.PlainText
-                            elide: Text.ElideMiddle
-                            color: index % 2 === 0 ? Theme.dim : Theme.text
-                            font.family: Theme.uiFont
-                            font.pixelSize: 13
+            WindowActions {
+                id: windowActions
+                frost: frost
+                window: viewer.window
+                x: viewer.width - width - 14
+                y: 14
+            }
+
+            GlassPanel {
+                objectName: "previousPanel"
+                frost: frost
+                x: 14
+                y: Math.round((viewer.height - height) / 2)
+                width: 44
+                height: 44
+                IconButton {
+                    anchors.centerIn: parent
+                    text: Theme.tr("Previous photo", "Предыдущее фото")
+                    glyph: "back"
+                    enabled: viewer.session.currentRow > 0
+                    onClicked: viewer.navigate(viewer.session.currentRow - 1, false)
+                }
+            }
+            GlassPanel {
+                objectName: "nextPanel"
+                frost: frost
+                x: viewer.width - width - 14
+                y: Math.round((viewer.height - height) / 2)
+                width: 44
+                height: 44
+                IconButton {
+                    anchors.centerIn: parent
+                    text: Theme.tr("Next photo", "Следующее фото")
+                    glyph: "chevron"
+                    enabled: viewer.session.currentRow >= 0 && viewer.session.currentRow < viewer.gallery.count - 1
+                    onClicked: viewer.navigate(viewer.session.currentRow + 1, false)
+                }
+            }
+
+            GlassPanel {
+                objectName: "zoomPanel"
+                frost: frost
+                visible: viewer.wide && !viewer.video
+                x: 14
+                y: dock.y
+                width: 236
+                height: 44
+
+                IconButton {
+                    x: 6
+                    y: 2
+                    width: 36
+                    text: Theme.tr("Zoom out", "Уменьшить")
+                    glyph: "minus"
+                    onClicked: viewer.zoomTo(viewer.zoomGoal / 1.35)
+                }
+                AccentSlider {
+                    x: 44
+                    y: 4
+                    width: 148
+                    height: 36
+                    Accessible.name: Theme.tr("Zoom", "Масштаб")
+                    value: Math.log(viewer.zoomGoal / viewer.minZoom) / Math.log(viewer.maxZoom / viewer.minZoom)
+                    onMoved: viewer.zoomTo(viewer.minZoom * Math.pow(viewer.maxZoom / viewer.minZoom, value))
+                }
+                IconButton {
+                    x: 194
+                    y: 2
+                    width: 36
+                    text: Theme.tr("Zoom in", "Увеличить")
+                    glyph: "plus"
+                    onClicked: viewer.zoomTo(viewer.zoomGoal * 1.35)
+                }
+            }
+
+            GlassPanel {
+                id: dock
+                objectName: "actionDock"
+                frost: frost
+                x: Math.round((viewer.width - width) / 2)
+                y: filmstrip.y - height - 12
+                width: 252
+                height: 44
+                visible: !viewer.video
+
+                Row {
+                    anchors.centerIn: parent
+                    IconButton {
+                        objectName: "informationButton"
+                        text: Theme.tr("Information", "Информация")
+                        glyph: "info"
+                        enabled: viewer.ready
+                        selected: viewer.openPanel === "info"
+                        onClicked: viewer.toggleInformation()
+                    }
+                    IconButton {
+                        objectName: "copyButton"
+                        text: Theme.tr("Copy photo", "Копировать фото")
+                        glyph: "copy"
+                        enabled: viewer.ready && !edits.busy
+                        onClicked: viewer.copyPhoto()
+                    }
+                    IconButton {
+                        objectName: "favouriteButton"
+                        text: viewer.session.favourite ? Theme.tr("Remove from favourites", "Убрать из избранного")
+                                                         : Theme.tr("Add to favourites", "Добавить в избранное")
+                        glyph: "heart"
+                        enabled: viewer.ready
+                        selected: viewer.session.favourite
+                        onClicked: viewer.session.toggleFavourite()
+                    }
+                    IconButton {
+                        text: Theme.tr("Rotate", "Повернуть")
+                        glyph: "rotate"
+                        enabled: viewer.ready
+                        onClicked: viewer.rotate(1)
+                    }
+                    IconButton {
+                        text: viewer.fitted ? Theme.tr("Fill window", "Заполнить окно")
+                                            : Theme.tr("Fit entire photo", "Вместить фото целиком")
+                        glyph: viewer.fitted ? "expand" : "compress"
+                        enabled: viewer.ready
+                        onClicked: viewer.toggleFill()
+                    }
+                    IconButton {
+                        text: Theme.tr("More actions", "Другие действия")
+                        glyph: "dots"
+                        selected: viewer.openPanel === "more"
+                        onClicked: viewer.openPanel = selected ? "" : "more"
+                    }
+                }
+            }
+
+            GlassPanel {
+                objectName: "playbackDock"
+                frost: frost
+                visible: viewer.video
+                x: Math.round((viewer.width - width) / 2)
+                y: dock.y
+                width: Math.min(500, viewer.width - 48)
+                height: 44
+
+                IconButton {
+                    id: playPause
+                    anchors.left: parent.left
+                    anchors.leftMargin: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    glyph: viewer.player?.paused ? "play" : "pause"
+                    text: viewer.player?.paused ? Theme.tr("Play", "Воспроизвести") : Theme.tr("Pause", "Пауза")
+                    enabled: viewer.player?.playingVideo === true
+                    onClicked: viewer.player.togglePlayback()
+                }
+                AccentSlider {
+                    id: timeline
+                    anchors.left: playPause.right
+                    anchors.right: clock.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    from: 0
+                    to: Math.max(1, viewer.player?.duration ?? 0)
+                    value: viewer.player?.position ?? 0
+                    live: false
+                    enabled: viewer.player?.duration > 0
+                    Accessible.name: Theme.tr("Seek", "Позиция воспроизведения")
+                    onMoved: viewer.player.seek(value)
+                }
+                Text {
+                    id: clock
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: viewer.timeLabel(viewer.player?.position ?? 0) + " / "
+                          + viewer.timeLabel(viewer.player?.duration ?? 0)
+                    color: Theme.text
+                    font.family: Theme.uiFont
+                }
+            }
+
+            GlassPanel {
+                objectName: "editPanel"
+                frost: frost
+                visible: !viewer.video
+                x: viewer.width - width - 14
+                y: dock.y
+                width: 100
+                height: 44
+                LabelButton {
+                    objectName: "editButton"
+                    anchors.fill: parent
+                    anchors.margins: 4
+                    text: "Edit"
+                    selected: viewer.openPanel === "edit"
+                    enabled: viewer.ready
+                    onClicked: viewer.startEditing()
+                }
+            }
+
+            GlassPanel {
+                id: filmstrip
+                objectName: "filmstrip"
+                frost: frost
+                x: Math.round((viewer.width - width) / 2)
+                y: viewer.height - height - 14
+                width: Math.min(818, viewer.width - 28)
+                height: 92
+
+                ListView {
+                    id: strip
+                    objectName: "filmstripList"
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    orientation: ListView.Horizontal
+                    spacing: 6
+                    clip: true
+                    reuseItems: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    // No thumbnails are requested while the viewer is closed.
+                    model: viewer.visible ? viewer.gallery : null
+
+                    highlightRangeMode: ListView.ApplyRange
+                    preferredHighlightBegin: (width - 118) / 2
+                    preferredHighlightEnd: (width + 118) / 2
+                    highlightMoveDuration: 0
+                    highlightResizeDuration: 0
+
+                    NumberAnimation {
+                        id: stripMotion
+                        target: strip
+                        property: "contentX"
+                        duration: 185
+                        easing.type: Easing.OutCubic
+                    }
+                    onMovementStarted: stripMotion.stop()
+
+                    function showCurrent() {
+                        const row = viewer.session.currentRow
+                        if (row < 0 || row >= count)
+                            return
+                        stripMotion.stop()
+                        const start = contentX
+                        const smooth = viewer.smoothStrip && Math.abs(currentIndex - row) === 1 && !moving
+                        viewer.smoothStrip = false
+                        currentIndex = row
+                        forceLayout()
+                        positionViewAtIndex(row, ListView.Center)
+                        const end = contentX
+                        if (smooth && Math.abs(start - end) > 1) {
+                            contentX = start
+                            stripMotion.from = start
+                            stripMotion.to = end
+                            stripMotion.start()
+                        }
+                    }
+                    onCountChanged: Qt.callLater(showCurrent)
+                    onWidthChanged: Qt.callLater(showCurrent)
+
+                    delegate: Item {
+                        id: slide
+                        required property string assetId
+                        required property string name
+                        required property url thumbnail
+                        readonly property bool current: assetId === viewer.session.currentId
+                        width: current ? 118 : 34
+                        height: 72
+                        Accessible.role: Accessible.ListItem
+                        Accessible.name: name
+
+                        RoundedImage {
+                            id: preview
+                            anchors.fill: parent
+                            radius: 8
+                            source: slide.thumbnail
+                            sourceSize: Qt.size(192, 168)
+                        }
+                        Icon {
+                            anchors.centerIn: parent
+                            name: "play"
+                            visible: preview.missingVideoCover
+                        }
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 8
+                            color: "transparent"
+                            border.width: slide.current ? 2 : 0
+                            border.color: "#f2ffffff"
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: viewer.navigate(viewer.gallery.rowOf(slide.assetId), false)
                         }
                     }
                 }
-                LabelButton {
-                    id: copyPath
-                    implicitWidth: visible ? copyPathText.advanceWidth + 24 : 0
-                    width: implicitWidth
-                    visible: viewer.session.filePath.length > 0
-                    text: Theme.tr("Copy file path", "Копировать путь")
-                    TextMetrics { id: copyPathText; text: copyPath.text; font.family: Theme.uiFont; font.pixelSize: 12; font.weight: Font.DemiBold }
-                    onClicked: { edits.copyText(viewer.session.filePath); viewer.notify(Theme.tr("Path copied", "Путь скопирован")) }
+            }
+
+            Popover {
+                objectName: "informationPanel"
+                z: 2
+                frost: frost
+                open: viewer.openPanel === "info"
+                x: Math.round((viewer.width - width) / 2)
+                y: dock.y - height - 10
+                width: Math.min(Math.max(detailsGrid.implicitWidth, copyPath.implicitWidth) + padding * 2,
+                                450, viewer.width - 28)
+                height: detailsColumn.implicitHeight + padding * 2
+                padding: 14
+                onDismissed: viewer.openPanel = ""
+                Column {
+                    id: detailsColumn
+                    width: parent.width
+                    spacing: 6
+                    GridLayout {
+                        id: detailsGrid
+                        width: parent.width
+                        columns: 2
+                        columnSpacing: 14
+                        rowSpacing: 6
+                        Repeater {
+                            model: viewer.detailRows.length * 2
+                            Text {
+                                required property int index
+                                Layout.fillWidth: index % 2 === 1
+                                Layout.minimumWidth: index % 2 === 1 ? 0 : implicitWidth
+                                text: index % 2 === 0 ? viewer.detailRows[index >> 1].label : viewer.detailRows[index >> 1].value
+                                textFormat: Text.PlainText
+                                elide: Text.ElideMiddle
+                                color: index % 2 === 0 ? Theme.dim : Theme.text
+                                font.family: Theme.uiFont
+                                font.pixelSize: 13
+                            }
+                        }
+                    }
+                    LabelButton {
+                        id: copyPath
+                        implicitWidth: visible ? copyPathText.advanceWidth + 24 : 0
+                        width: implicitWidth
+                        visible: viewer.session.filePath.length > 0
+                        text: Theme.tr("Copy file path", "Копировать путь")
+                        TextMetrics { id: copyPathText; text: copyPath.text; font.family: Theme.uiFont; font.pixelSize: 12; font.weight: Font.DemiBold }
+                        onClicked: { edits.copyText(viewer.session.filePath); viewer.notify(Theme.tr("Path copied", "Путь скопирован")) }
+                    }
                 }
             }
-        }
-        Popover {
-            z: 2
-            frost: frost
-            open: viewer.openPanel === "more"
-            x: dock.x + dock.width - width
-            y: dock.y - height - 10
-            width: 216
-            height: moreCommands.implicitHeight + padding * 2
-            onDismissed: viewer.openPanel = ""
-            Column {
-                id: moreCommands
-                width: parent.width
-                spacing: 4
-                LabelButton {
+            Popover {
+                z: 2
+                frost: frost
+                open: viewer.openPanel === "more"
+                x: dock.x + dock.width - width
+                y: dock.y - height - 10
+                width: 216
+                height: moreCommands.implicitHeight + padding * 2
+                onDismissed: viewer.openPanel = ""
+                Column {
+                    id: moreCommands
                     width: parent.width
-                    visible: viewer.hasEdits
-                    enabled: !edits.busy
-                    text: Theme.tr("Save copy…", "Сохранить копию…")
-                    onClicked: { viewer.openPanel = ""; editorLoader.item.save() }
-                }
-                LabelButton {
-                    width: parent.width
-                    text: viewer.window.visibility === Window.FullScreen
-                          ? Theme.tr("Exit full screen", "Выйти из полноэкранного режима")
-                          : Theme.tr("Full screen", "Во весь экран")
-                    onClicked: { viewer.openPanel = ""; viewer.window.toggleFullScreen() }
+                    spacing: 4
+                    LabelButton {
+                        width: parent.width
+                        visible: viewer.hasEdits
+                        enabled: !edits.busy
+                        text: Theme.tr("Save copy…", "Сохранить копию…")
+                        onClicked: { viewer.openPanel = ""; editorLoader.item.save() }
+                    }
+                    LabelButton {
+                        width: parent.width
+                        text: viewer.window.visibility === Window.FullScreen
+                              ? Theme.tr("Exit full screen", "Выйти из полноэкранного режима")
+                              : Theme.tr("Full screen", "Во весь экран")
+                        onClicked: { viewer.openPanel = ""; viewer.window.toggleFullScreen() }
+                    }
                 }
             }
         }
@@ -893,6 +966,8 @@ FocusScope {
             open: viewer.openPanel === "edit"
             onRefitRequested: viewer.fit(true)
             onZoomRequested: (delta, anchor) => viewer.zoomTo(viewer.zoomGoal * Math.pow(1.2, delta / 120), anchor)
+            onAngleRequested: (angle, animated) => animated ? rotationMotion.animate(angle) : rotationMotion.track(angle)
+            onRotationFinished: (angle, accepted) => viewer.finishEditorRotation(angle, accepted)
         }
     }
     readonly property PhotoEdits editDocument: edits
@@ -907,7 +982,9 @@ FocusScope {
         height: 34
         radius: 17
         interactive: false
-        visible: viewer.notification.length > 0
+        opacity: viewer.notification.length > 0 && viewer.toolMode.length === 0 ? 1 : 0
+        visible: opacity > .003
+        Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
         Text {
             id: notice
             anchors.centerIn: parent

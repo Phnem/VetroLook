@@ -64,7 +64,8 @@ Item {
             return
         const target = library.photoTile(assetId, morph, true)
         // A changed composition fades from its current position.
-        tile = viewer.zoom === 1 && viewer.turns % 4 === 0 && !viewer.hasEdits ? target : Qt.rect(0, 0, 0, 0)
+        tile = viewer.zoom === 1 && viewer.turns % 4 === 0 && !viewer.hasEdits && !viewer.rotationInProgress
+             ? target : Qt.rect(0, 0, 0, 0)
         photo = viewer.photoBounds
         animate("closing", 0)
     }

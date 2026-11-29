@@ -10,6 +10,7 @@
 #include <QPainter>
 #include <QSaveFile>
 #include <algorithm>
+#include <cmath>
 
 namespace vetro {
 namespace {
@@ -41,6 +42,7 @@ void PhotoEdits::begin(const QImage &preview, const QString &path, int turns)
     path_ = path;
     orientation_ = turns;
     edits_.clear();
+    batchStart_.reset();
     draft_ = oriented(preview_, orientation_);
     emit changed();
 }
@@ -54,8 +56,11 @@ QImage PhotoEdits::apply(QImage image, const Edit &edit)
 {
     if (image.isNull())
         return {};
-    if (edit.turns)
-        return oriented(std::move(image), edit.turns);
+    if (edit.angle != 0) {
+        const auto transform = QTransform().rotate(edit.angle);
+        return image.transformed(transform, std::fmod(edit.angle, 90) == 0
+                                             ? Qt::FastTransformation : Qt::SmoothTransformation);
+    }
     if (edit.crop.isValid()) {
         const auto &r = edit.crop;
         const QRectF pixels(r.x() * image.width(), r.y() * image.height(),
@@ -66,8 +71,11 @@ QImage PhotoEdits::apply(QImage image, const Edit &edit)
     image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     QPainter painter(&image);
     painter.setRenderHint(QPainter::Antialiasing);
-    const qreal width = std::max<qreal>(1, edit.width * std::min(image.width(), image.height()));
-    painter.setPen(QPen(edit.color, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    const qreal width = std::max<qreal>(.25, edit.width * std::min(image.width(), image.height()));
+    QPen pen(edit.color, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    if (edit.tool == DashedRectangle)
+        pen.setDashPattern({3, 2});
+    painter.setPen(pen);
     QPolygonF pixels;
     pixels.reserve(edit.points.size());
     for (const auto &point : edit.points)
@@ -90,7 +98,8 @@ QImage PhotoEdits::apply(QImage image, const Edit &edit)
                                        end - heading * head - normal * (head * .55)});
         break;
     }
-    case Rectangle: painter.drawRect(bounds); break;
+    case Rectangle:
+    case DashedRectangle: painter.drawRect(bounds); break;
     case Ellipse: painter.drawEllipse(bounds); break;
     }
     painter.end();
@@ -108,17 +117,45 @@ void PhotoEdits::add(Edit edit)
 
 void PhotoEdits::rotate(int turns)
 {
+    rotateDegrees(qreal(turns) * 90);
+}
+
+void PhotoEdits::rotateDegrees(qreal angle)
+{
+    if (!std::isfinite(angle))
+        return;
     Edit edit;
-    edit.turns = turns;
-    if (turns % 4)
+    edit.angle = std::remainder(angle, 360);
+    if (edit.angle != 0)
         add(std::move(edit));
+}
+
+void PhotoEdits::beginBatch()
+{
+    if (!batchStart_)
+        batchStart_ = edits_.size();
+}
+
+void PhotoEdits::finishBatch(bool accepted)
+{
+    if (!batchStart_)
+        return;
+    const size_t start = *batchStart_;
+    batchStart_.reset();
+    if (!accepted && edits_.size() > start) {
+        edits_.resize(start);
+        rebuild();
+    } else {
+        emit changed();
+    }
 }
 
 void PhotoEdits::crop(const QRectF &area)
 {
     Edit edit;
     edit.crop = area.normalized().intersected(QRectF(0, 0, 1, 1));
-    if (edit.crop.width() * size().width() >= 2 && edit.crop.height() * size().height() >= 2)
+    if (edit.crop != QRectF(0, 0, 1, 1)
+        && edit.crop.width() * size().width() >= 2 && edit.crop.height() * size().height() >= 2)
         add(std::move(edit));
 }
 
@@ -138,12 +175,15 @@ void PhotoEdits::mark(Tool tool, const QVariantList &points, const QColor &color
 
 void PhotoEdits::undo()
 {
-    if (!dirty())
+    if (!canUndo())
         return;
     edits_.pop_back();
-    draft_ = oriented(preview_, orientation_);
-    for (const auto &edit : edits_)
-        draft_ = apply(std::move(draft_), edit);
+    rebuild();
+}
+
+void PhotoEdits::rebuild()
+{
+    draft_ = composite(preview_, orientation_, edits_);
     emit changed();
 }
 

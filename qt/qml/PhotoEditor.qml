@@ -5,6 +5,7 @@ import VetroLook.Shell
 
 Item {
     id: editor
+    objectName: "photoEditor"
     required property PhotoEdits edits
     required property FrostBackdrop frost
     required property Item photoLayer
@@ -13,26 +14,102 @@ Item {
     required property real dockTop
     property bool open: false
     property string tool: ""
+    property string picker: ""
+    property string pickedLabel: ""
+    property int angle: 0
     property int shape: PhotoEdits.Rectangle
     property real aspect: 0
-    property int swatch: 0
-    property real thickness: 4
+    property color ink: "#ff4540"
+    property int thickness: 4
     property var points: []
-    property rect selection: Qt.rect(.1, .1, .8, .8)
-    readonly property bool drawing: tool === "draw" || tool === "arrow" || tool === "select"
+    property rect selection: Qt.rect(0, 0, 1, 1)
+    readonly property bool drawing: tool === "draw" || tool === "select"
     readonly property bool operating: open && (tool === "crop" || drawing) && !edits.busy
-    readonly property var colours: ["#ff4540", "#ffc733", "#4dd973", "#54a4ff", "#fff5df", "#17181e"]
-    readonly property color ink: colours[swatch]
+    readonly property bool scrubbing: tool === "rotate" && angleRuler.moving
+    readonly property real morphProgress: Math.max(0, Math.min(1, morph.value))
+    readonly property var formats: [
+        { label: Theme.tr("Free", "Свободно"), value: 0, key: "free" },
+        { label: Theme.tr("Original", "Исходный"), value: -1, key: "original" },
+        { label: "1:1", value: 1, key: "square" }, { label: "4:5", value: 4 / 5, key: "portrait" },
+        { label: "3:2", value: 3 / 2, key: "classic" }, { label: "4:3", value: 4 / 3, key: "fourThree" },
+        { label: "16:9", value: 16 / 9, key: "wide" }, { label: "9:16", value: 9 / 16, key: "vertical" }
+    ]
+    readonly property var angles: [
+        { label: Theme.tr("90° left", "90° влево"), value: -90, key: "left" },
+        { label: "180°", value: 180, key: "half" },
+        { label: Theme.tr("90° right", "90° вправо"), value: 90, key: "right" }
+    ]
+    readonly property var shapes: [
+        { label: Theme.tr("Ellipse", "Овал"), glyph: "ellipse", value: PhotoEdits.Ellipse, key: "ellipse" },
+        { label: Theme.tr("Rectangle", "Прямоугольник"), glyph: "select", value: PhotoEdits.Rectangle, key: "rectangle" },
+        { label: Theme.tr("Dashed", "Пунктир"), glyph: "dashed", value: PhotoEdits.DashedRectangle, key: "dashed" },
+        { label: Theme.tr("Arrow", "Стрелка"), glyph: "arrow", value: PhotoEdits.Arrow, key: "arrow" }
+    ]
+    readonly property var choices: picker === "format" ? formats : picker === "angle" ? angles : shapes
     signal refitRequested()
     signal zoomRequested(real delta, point anchor)
+    signal angleRequested(int angle, bool animated)
+    signal rotationFinished(int angle, bool accepted)
 
     function chooseTool(next) {
-        tool = tool === next ? "" : next
+        if (tool.length > 0 || edits.busy)
+            return
+        picker = ""
+        pickedLabel = ""
         points = []
-        if (tool === "crop") {
-            selection = Qt.rect(.1, .1, .8, .8)
-            aspect = 0
+        aspect = 0
+        angle = 0
+        selection = Qt.rect(0, 0, 1, 1)
+        if (next === "draw" || next === "select")
+            edits.beginBatch()
+        tool = next
+        refitRequested()
+    }
+    function finishTool(accepted) {
+        if (tool === "crop" && accepted)
+            edits.crop(selection)
+        else if (tool === "rotate")
+            rotationFinished(angle, accepted)
+        else if (drawing)
+            edits.finishBatch(accepted)
+        points = []
+        picker = ""
+        tool = ""
+        refitRequested()
+    }
+    function togglePicker(name) {
+        picker = picker === name ? "" : name
+    }
+    function shapePoint(point, modifiers) {
+        if (tool !== "select" || shape === PhotoEdits.Arrow || !(modifiers & Qt.ShiftModifier))
+            return point
+        const first = points[0]
+        const sx = point.x < first.x ? -1 : 1
+        const sy = point.y < first.y ? -1 : 1
+        const width = Math.max(1, photo.width)
+        const height = Math.max(1, photo.height)
+        const extent = Math.min(Math.max(Math.abs(point.x - first.x) * width, Math.abs(point.y - first.y) * height),
+                                (sx < 0 ? first.x : 1 - first.x) * width,
+                                (sy < 0 ? first.y : 1 - first.y) * height)
+        return Qt.point(first.x + sx * extent / width, first.y + sy * extent / height)
+    }
+    function choose(entry) {
+        if (picker === "format") {
+            pickedLabel = entry.label
+            if (entry.value < 0) {
+                selection = Qt.rect(0, 0, 1, 1)
+                setAspect(photo.width / Math.max(1, photo.height))
+            } else {
+                setAspect(entry.value)
+            }
+        } else if (picker === "angle") {
+            pickedLabel = entry.value + "°"
+            angle = entry.value
+            angleRequested(angle, true)
+        } else if (picker === "shape") {
+            shape = entry.value
         }
+        picker = ""
     }
     function setAspect(ratio) {
         aspect = ratio
@@ -77,15 +154,6 @@ Item {
         selection = Qt.rect(ax - (sx < 0 ? w : sx > 0 ? 0 : w / 2),
                             ay - (sy < 0 ? h : sy > 0 ? 0 : h / 2), w, h)
     }
-    function applyCrop() {
-        edits.crop(selection)
-        tool = ""
-        refitRequested()
-    }
-    function rotate(step) {
-        edits.rotate(step)
-        refitRequested()
-    }
     function undo() {
         const size = edits.size
         edits.undo()
@@ -99,6 +167,14 @@ Item {
         target: editor.open ? 1 : 0
         stiffness: 500
         dampingRatio: .88
+        Component.onCompleted: snap(0)
+    }
+    Spring {
+        id: morph
+        target: editor.tool.length > 0 ? 1 : 0
+        stiffness: Theme.islandWidth.stiffness
+        dampingRatio: .88
+        precision: .002
         Component.onCompleted: snap(0)
     }
     component ToolRow: Button {
@@ -161,161 +237,255 @@ Item {
         parent: editor.chrome
         z: 3
         frost: editor.frost
+        readonly property real progress: editor.morphProgress
+        readonly property real expandedHeight: Math.min(Math.max(120, editor.dockTop - 84), 96 + rows.implicitHeight)
+        width: 350 + (compact.implicitWidth + 12 - 350) * progress
+        height: expandedHeight + (48 - expandedHeight) * progress
+        radius: 22 + 2 * progress
         x: parent.width - width - 16 + (1 - reveal.value) * 24
-        y: 72
-        width: 350
-        height: Math.max(120, editor.dockTop - y - 12)
+        y: 72 + (14 - 72) * progress
         opacity: Math.max(0, Math.min(1, reveal.value))
         visible: opacity > .003
         enabled: editor.open && !editor.edits.busy
 
-        Column {
-            y: 15
-            width: parent.width
-            spacing: 4
-            Text {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: "Edit"
-                font.family: Theme.headingFont
-                font.pixelSize: 17
-                font.weight: Font.Bold
-                color: Theme.text
-            }
-            Text {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: Theme.tr("Editing tools", "Инструменты редактирования")
-                font.family: Theme.uiFont
-                font.pixelSize: 12
-                color: Theme.dim
-            }
-        }
-
-        Flickable {
-            x: 12
-            y: 82
-            width: parent.width - 24
-            height: parent.height - y - 10
-            contentWidth: width
-            contentHeight: rows.implicitHeight
+        Item {
+            anchors.fill: parent
             clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            opacity: Math.max(0, 1 - tools.progress * 2.25)
+            visible: opacity > .003
+            enabled: editor.tool.length === 0 && tools.progress < .15
 
             Column {
-                id: rows
+                y: 15
                 width: parent.width
-                spacing: 8
-                ToolRow { objectName: "editorCrop"; glyph: "crop"; toolId: "crop"; text: Theme.tr("Crop", "Обрезка") }
-                ToolRow { objectName: "editorRotate"; glyph: "rotate"; toolId: "rotate"; text: Theme.tr("Rotate", "Повернуть") }
-                Item { width: 1; height: 6 }
-                ToolRow { objectName: "editorDraw"; glyph: "pen"; toolId: "draw"; text: Theme.tr("Draw", "Рисование") }
-                ToolRow { objectName: "editorArrow"; glyph: "arrow"; toolId: "arrow"; text: Theme.tr("Arrow", "Стрелка") }
-                Item { width: 1; height: 6 }
-                ToolRow { objectName: "editorSelect"; glyph: "select"; toolId: "select"; text: Theme.tr("Select", "Выделение") }
-
-                Row {
-                    visible: editor.tool === "crop"
-                    spacing: 6
-                    Repeater {
-                        model: [0, 1, 4 / 3, 3 / 2, 16 / 9]
-                        OptionButton {
-                            required property int index
-                            required property real modelData
-                            width: (rows.width - 24) / 5.4 * (index === 0 ? 1.4 : 1)
-                            text: [Theme.tr("Free", "Свободно"), "1:1", "4:3", "3:2", "16:9"][index]
-                            selected: editor.aspect === modelData
-                            onClicked: editor.setAspect(modelData)
-                        }
-                    }
+                spacing: 4
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "Edit"
+                    font.family: Theme.headingFont
+                    font.pixelSize: 17
+                    font.weight: Font.Bold
+                    color: Theme.text
                 }
-                Row {
-                    visible: editor.tool === "crop"
-                    spacing: 6
-                    OptionButton {
-                        width: (rows.width - 6) / 2
-                        text: Theme.tr("Cancel", "Отмена")
-                        onClicked: editor.chooseTool("crop")
-                    }
-                    OptionButton {
-                        objectName: "editorApplyCrop"
-                        width: (rows.width - 6) / 2
-                        text: Theme.tr("Apply", "Применить")
-                        selected: true
-                        onClicked: editor.applyCrop()
-                    }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: Theme.tr("Editing tools", "Инструменты редактирования")
+                    font.family: Theme.uiFont
+                    font.pixelSize: 12
+                    color: Theme.dim
                 }
-                Row {
-                    visible: editor.tool === "rotate"
-                    spacing: 6
-                    OptionButton {
-                        width: (rows.width - 6) / 2
-                        text: Theme.tr("Rotate left", "Повернуть влево")
-                        onClicked: editor.rotate(-1)
-                    }
-                    OptionButton {
-                        width: (rows.width - 6) / 2
-                        text: Theme.tr("Rotate right", "Повернуть вправо")
-                        onClicked: editor.rotate(1)
-                    }
-                }
-                Row {
-                    visible: editor.tool === "select"
-                    spacing: 6
-                    OptionButton {
-                        width: (rows.width - 6) / 2
-                        text: Theme.tr("Rectangle", "Прямоугольник")
-                        selected: editor.shape === PhotoEdits.Rectangle
-                        onClicked: editor.shape = PhotoEdits.Rectangle
-                    }
-                    OptionButton {
-                        width: (rows.width - 6) / 2
-                        text: Theme.tr("Ellipse", "Овал")
-                        selected: editor.shape === PhotoEdits.Ellipse
-                        onClicked: editor.shape = PhotoEdits.Ellipse
-                    }
-                }
-                Row {
-                    visible: editor.drawing
-                    spacing: 6
-                    Repeater {
-                        model: editor.colours
-                        delegate: Rectangle {
-                            required property int index
-                            required property color modelData
-                            width: (rows.width - 30) / 6
-                            height: 30
-                            radius: 8
-                            color: modelData
-                            border.color: Theme.text
-                            border.width: editor.swatch === index ? 2 : 0
-                            TapHandler { onTapped: editor.swatch = parent.index }
-                        }
-                    }
-                }
-                Row {
-                    visible: editor.drawing
-                    spacing: 6
-                    Repeater {
-                        model: [2, 4, 9]
-                        OptionButton {
-                            required property int modelData
-                            width: (rows.width - 12) / 3
-                            text: modelData.toString()
-                            selected: editor.thickness === modelData
-                            onClicked: editor.thickness = modelData
-                        }
-                    }
-                }
-                OptionButton {
-                    visible: editor.drawing || editor.edits.dirty
-                    enabled: editor.edits.dirty
-                    glyph: "back"
+            }
+            Flickable {
+                x: 12
+                y: 82
+                width: parent.width - 24
+                height: Math.max(0, parent.height - y - 10)
+                contentWidth: width
+                contentHeight: rows.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                Column {
+                    id: rows
                     width: parent.width
-                    text: Theme.tr("Undo", "Отменить")
-                    onClicked: editor.undo()
+                    spacing: 8
+                    ToolRow { objectName: "editorCrop"; glyph: "crop"; toolId: "crop"; text: Theme.tr("Crop", "Обрезка") }
+                    ToolRow { objectName: "editorRotate"; glyph: "rotateRight"; toolId: "rotate"; text: Theme.tr("Rotate", "Повернуть") }
+                    Item { width: 1; height: 3 }
+                    ToolRow { objectName: "editorDraw"; glyph: "pen"; toolId: "draw"; text: Theme.tr("Draw", "Рисование") }
+                    ToolRow { objectName: "editorSelect"; glyph: "shapeChooser"; toolId: "select"; text: Theme.tr("Select", "Выделение") }
+                    OptionButton {
+                        visible: editor.edits.canUndo
+                        glyph: "back"
+                        width: parent.width
+                        text: Theme.tr("Undo", "Отменить")
+                        onClicked: editor.undo()
+                    }
                 }
             }
         }
+
+        Row {
+            id: compact
+            objectName: "editorMiniDock"
+            anchors.centerIn: parent
+            spacing: 4
+            opacity: Math.max(0, Math.min(1, (tools.progress - .55) / .45))
+            visible: opacity > .003
+            enabled: editor.tool.length > 0 && tools.progress > .80
+
+            IconButton {
+                objectName: "editorCancelTool"
+                glyph: "close"
+                text: Theme.tr("Cancel", "Отмена")
+                onClicked: editor.finishTool(false)
+            }
+            IconButton {
+                objectName: "editorOptions"
+                visible: (editor.tool === "crop" || editor.tool === "rotate") && editor.pickedLabel.length === 0
+                glyph: editor.tool === "rotate" ? "rotateRight" : "aspect"
+                text: editor.tool === "rotate" ? Theme.tr("Angle", "Угол") : Theme.tr("Aspect ratio", "Формат")
+                selected: editor.picker.length > 0
+                onClicked: editor.togglePicker(editor.tool === "rotate" ? "angle" : "format")
+            }
+            LabelButton {
+                objectName: "editorChosenOption"
+                visible: (editor.tool === "crop" || editor.tool === "rotate") && editor.pickedLabel.length > 0
+                selected: editor.picker.length > 0
+                text: editor.pickedLabel
+                width: Math.max(48, choiceMeasure.advanceWidth + 14)
+                height: 40
+                onClicked: editor.togglePicker(editor.tool === "rotate" ? "angle" : "format")
+                TextMetrics { id: choiceMeasure; text: editor.pickedLabel; font.family: Theme.uiFont; font.pixelSize: 12 }
+            }
+            IconButton {
+                objectName: "editorColour"
+                visible: editor.drawing
+                glyph: "eyedropper"
+                ink: editor.ink
+                text: Theme.tr("Colour", "Цвет")
+                onClicked: {
+                    editor.picker = ""
+                    colourDialog.selectedColor = editor.ink
+                    colourDialog.open()
+                }
+            }
+            IconButton {
+                objectName: "editorBrushSize"
+                visible: editor.drawing
+                glyph: "brushSize"
+                text: Theme.tr("Stroke size", "Толщина линии")
+                selected: editor.picker === "brush"
+                onClicked: editor.togglePicker("brush")
+            }
+            IconButton {
+                objectName: "editorShapeChoice"
+                visible: editor.tool === "select"
+                glyph: "shapeChooser"
+                text: Theme.tr("Shape", "Форма")
+                selected: editor.picker === "shape"
+                onClicked: editor.togglePicker("shape")
+            }
+            IconButton {
+                objectName: "editorConfirmTool"
+                glyph: "check"
+                text: Theme.tr("Apply", "Применить")
+                selected: true
+                onClicked: editor.finishTool(true)
+            }
+        }
+    }
+
+    Popover {
+        parent: editor.chrome
+        objectName: "editorToolOptions"
+        z: 4
+        frost: editor.frost
+        open: editor.open && editor.tool.length > 0 && editor.picker.length > 0
+        x: tools.x + tools.width - width
+        y: tools.y + tools.height + 8
+        width: editor.picker === "brush" ? 258 : editor.picker === "angle" ? 298 : 328
+        height: pickerBody.height + padding * 2
+        radius: 20
+        padding: 9
+        originX: width - tools.width / 2
+        originY: 0
+        onDismissed: editor.picker = ""
+
+        Column {
+            id: pickerBody
+            width: parent.width
+            spacing: 4
+            Grid {
+                id: choiceGrid
+                visible: editor.picker !== "brush"
+                width: parent.width
+                columns: editor.picker === "angle" ? 3 : editor.picker === "shape" ? 2 : 4
+                spacing: 4
+                Repeater {
+                    model: editor.choices
+                    OptionButton {
+                        required property var modelData
+                        objectName: "editorOption-" + modelData.key
+                        width: (choiceGrid.width - (choiceGrid.columns - 1) * choiceGrid.spacing) / choiceGrid.columns
+                        text: modelData.label
+                        glyph: modelData.glyph ?? ""
+                        selected: editor.picker === "shape" ? editor.shape === modelData.value
+                                : editor.picker === "angle" ? editor.angle === modelData.value
+                                : editor.pickedLabel === modelData.label
+                        onClicked: editor.choose(modelData)
+                    }
+                }
+            }
+            Text {
+                visible: editor.picker === "brush"
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: editor.thickness + " px"
+                color: Theme.accent
+                font.family: Theme.uiFont
+                font.pixelSize: 21
+                font.weight: Font.DemiBold
+            }
+            EditRuler {
+                objectName: "editorBrushRuler"
+                visible: editor.picker === "brush"
+                width: parent.width
+                height: 45
+                minimum: 1
+                maximum: 20
+                value: editor.thickness
+                Accessible.name: Theme.tr("Stroke size", "Толщина линии")
+                onAdjusted: pixels => editor.thickness = pixels
+            }
+        }
+    }
+
+    GlassPanel {
+        parent: editor.chrome
+        objectName: "editorRotationDock"
+        z: 3
+        frost: editor.frost
+        width: Math.min(498, parent.width - 32)
+        height: 94
+        x: (parent.width - width) / 2
+        y: parent.height - height - 14 + (1 - opacity) * 20
+        radius: 23
+        opacity: editor.open && editor.tool === "rotate" ? editor.morphProgress : 0
+        visible: opacity > .01
+        enabled: editor.tool === "rotate"
+        Behavior on opacity { NumberAnimation { duration: 170; easing.type: Easing.OutCubic } }
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 7
+            text: editor.angle + "°"
+            color: Theme.accent
+            font.family: Theme.uiFont
+            font.pixelSize: 31
+            font.weight: Font.DemiBold
+        }
+        EditRuler {
+            id: angleRuler
+            objectName: "editorAngleRuler"
+            x: 12
+            y: 43
+            width: parent.width - 24
+            height: 46
+            minimum: -180
+            maximum: 180
+            value: editor.angle
+            majorEvery: 15
+            Accessible.name: Theme.tr("Rotation angle", "Угол поворота")
+            onAdjusted: degrees => {
+                editor.angle = degrees
+                editor.pickedLabel = ""
+                editor.angleRequested(degrees, false)
+            }
+        }
+    }
+    ColorDialog {
+        id: colourDialog
+        title: Theme.tr("Stroke colour", "Цвет линии")
+        onAccepted: editor.ink = selectedColor
     }
     Item {
         id: toolsOnPhoto
@@ -367,13 +537,16 @@ Item {
                     const h = handle === 8 ? [.5, .5] : offsets[handle]
                     editor.resizeCrop(start, p.x - pressPoint.x, p.y - pressPoint.y, h[0] * 2 - 1, h[1] * 2 - 1)
                 } else if (editor.drawing && editor.points.length > 0) {
-                    editor.points = editor.tool === "draw" ? editor.points.concat(p) : [editor.points[0], p]
+                    editor.points = editor.tool === "draw"
+                        ? editor.points.concat(p) : [editor.points[0], editor.shapePoint(p, mouse.modifiers)]
                 }
             }
             onReleased: mouse => {
                 if (editor.drawing && editor.points.length > 0) {
-                    const kind = editor.tool === "draw" ? PhotoEdits.Pen : editor.tool === "arrow" ? PhotoEdits.Arrow : editor.shape
-                    editor.edits.mark(kind, editor.points.concat(normalized(mouse)), editor.ink,
+                    const kind = editor.tool === "draw" ? PhotoEdits.Pen : editor.shape
+                    const last = editor.shapePoint(normalized(mouse), mouse.modifiers)
+                    const trail = editor.tool === "draw" ? editor.points.concat(last) : [editor.points[0], last]
+                    editor.edits.mark(kind, trail, editor.ink,
                                       editor.thickness / Math.max(1, Math.min(editor.photo.width, editor.photo.height)))
                 }
                 editor.points = []
@@ -405,20 +578,23 @@ Item {
                 c.lineWidth = editor.thickness
                 c.lineCap = "round"
                 c.lineJoin = "round"
-                if (editor.tool === "select") {
+                if (editor.tool === "select" && editor.shape !== PhotoEdits.Arrow) {
                     const x = Math.min(first.x, last.x), y = Math.min(first.y, last.y)
                     const w = Math.abs(last.x - first.x), h = Math.abs(last.y - first.y)
-                    if (editor.shape === PhotoEdits.Rectangle)
-                        c.rect(x, y, w, h)
-                    else
+                    if (editor.shape === PhotoEdits.Ellipse) {
                         c.ellipse(x, y, w, h)
+                    } else {
+                        if (editor.shape === PhotoEdits.DashedRectangle)
+                            c.setLineDash([editor.thickness * 3, editor.thickness * 2])
+                        c.rect(x, y, w, h)
+                    }
                 } else {
                     c.moveTo(first.x, first.y)
                     for (let i = 1; i < points.length; ++i) {
                         const p = display(points[i])
                         c.lineTo(p.x, p.y)
                     }
-                    if (editor.tool === "arrow") {
+                    if (editor.tool === "select" && editor.shape === PhotoEdits.Arrow) {
                         const length = Math.hypot(last.x - first.x, last.y - first.y)
                         if (length > 1) {
                             const dx = (last.x - first.x) / length

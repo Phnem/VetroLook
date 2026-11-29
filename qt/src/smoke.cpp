@@ -342,9 +342,10 @@ private:
         check(waitFor([&] { return std::abs(viewer_->property("pixelScale").toReal() - expectedCover) < .001; }),
               "1 fills the window at the smallest scale that removes borders");
         key(Qt::Key_R);
-        check(viewer_->property("turns").toInt() == 1, "R rotates");
+        check(waitFor([&] { return viewer_->property("rotationInProgress").toBool(); })
+              && waitFor([&] { return viewer_->property("turns").toInt() == 1; }), "R animates a quarter-turn");
         key(Qt::Key_R, Qt::ShiftModifier);
-        check(viewer_->property("turns").toInt() == 0, "Shift+R rotates back");
+        check(waitFor([&] { return viewer_->property("turns").toInt() == 0; }), "Shift+R animates the turn back");
 
         auto *next = item("nextPanel", viewer_);
         check(next != nullptr, "the next button exists");
@@ -391,6 +392,14 @@ private:
         auto *info = item("informationButton", viewer_);
         auto *panel = item("informationPanel", viewer_);
         auto *theme = engine_.singletonInstance<QObject *>("VetroLook.Shell", "Theme");
+        auto *photoTitle = item("photoTitle", viewer_);
+        if (photoTitle && theme) {
+            const bool light = theme->property("light").toBool();
+            theme->setProperty("light", true);
+            check(photoTitle->property("color").value<QColor>() == Qt::white,
+                  "the viewer title stays white in the light theme");
+            theme->setProperty("light", light);
+        }
         if (info && theme) {
             const bool russian = theme->property("russian").toBool();
             theme->setProperty("russian", true);
@@ -447,12 +456,87 @@ private:
                   "Edit opens a right-hand panel and keeps the viewer filmstrip");
             if (!shots_.isEmpty())
                 grab("viewer-edit");
-            click(item("editorCrop", viewer_));
-            auto *overlay = item("editorCropOverlay", viewer_);
-            check(overlay && waitFor([&] { return overlay->isVisible(); }),
-                  "Crop puts its handles directly over the displayed photo");
-            click(item("editorCrop", viewer_));
+            auto *editor = item("photoEditor", viewer_);
+            auto *miniDock = item("editorMiniDock", viewer_);
+            auto *normalChrome = item("viewerNormalChrome", viewer_);
+            auto *cancel = item("editorCancelTool", viewer_);
+            auto *confirm = item("editorConfirmTool", viewer_);
+            const auto visibleItem = [](auto &&find, QQuickItem *parent, const QString &name) -> QQuickItem * {
+                if (!parent || !parent->isVisible())
+                    return nullptr;
+                if (parent->objectName() == name)
+                    return parent;
+                for (auto *child : parent->childItems()) {
+                    if (auto *result = find(find, child, name))
+                        return result;
+                }
+                return nullptr;
+            };
+            const auto openTool = [&](const char *name) {
+                click(item(name, viewer_));
+                return miniDock && normalChrome && waitFor([&] {
+                    return miniDock->isVisible() && miniDock->isEnabled() && !normalChrome->isVisible()
+                           && tools->property("progress").toReal() > .998;
+                });
+            };
+            const auto expanded = [&] {
+                return waitFor([&] { return tools->width() == 350 && normalChrome->isVisible(); });
+            };
             const QSize source = session_.frameSize();
+            check(openTool("editorCrop"), "Crop morphs Edit into the top dock and hides normal controls");
+            auto *overlay = item("editorCropOverlay", viewer_);
+            check(overlay && overlay->isVisible() && editor
+                  && editor->property("selection").toRectF() == QRectF(0, 0, 1, 1),
+                  "Crop initially covers the whole photo");
+            if (!shots_.isEmpty())
+                grab("viewer-edit-crop");
+            const auto pick = [&](const char *button, const char *choice) {
+                click(item(button, viewer_));
+                auto *options = item("editorToolOptions", viewer_);
+                if (!options || !waitFor([&] { return options->opacity() > .99; }))
+                    return false;
+                auto *target = visibleItem(visibleItem, options, QLatin1String(choice));
+                if (!target)
+                    return false;
+                click(target);
+                return true;
+            };
+            check(pick("editorOptions", "editorOption-portrait") && editor
+                  && editor->property("pickedLabel").toString() == QLatin1String("4:5"),
+                  "the crop menu switches to the chosen 4:5 aspect");
+            click(cancel);
+            check(normalChrome && expanded() && !edits->dirty(), "cancelling Crop restores Edit without a draft change");
+            check(openTool("editorCrop") && pick("editorOptions", "editorOption-portrait"),
+                  "Crop can reopen and select an aspect");
+            click(confirm);
+            check(expanded() && edits->dirty() && std::abs(edits->size().width() / qreal(edits->size().height()) - .8) < .005,
+                  "confirming Crop applies the selected aspect to the draft");
+            edits->undo();
+            check(openTool("editorRotate"), "Rotate morphs Edit into the top dock");
+            auto *ruler = item("editorAngleRuler", viewer_);
+            check(ruler && waitFor([&] { return ruler->isVisible(); }) && ruler->property("minimum").toInt() == -180
+                  && ruler->property("maximum").toInt() == 180, "Rotate shows the signed ruler in the lower dock");
+            if (!shots_.isEmpty())
+                grab("viewer-edit-rotate");
+            check(pick("editorOptions", "editorOption-left") && waitFor([&] {
+                return std::abs(viewer_->property("visibleAngle").toReal() + 90) < .001;
+            }), "the left-turn preset animates a preview");
+            click(confirm);
+            check(normalChrome && expanded() && waitFor([&] { return edits->size() == source.transposed(); }),
+                  "confirming the preview applies the quarter-turn to the draft");
+            edits->undo();
+            check(openTool("editorSelect"), "Select morphs Edit into the top dock");
+            check(pick("editorShapeChoice", "editorOption-dashed") && editor
+                  && editor->property("shape").toInt() == PhotoEdits::DashedRectangle,
+                  "the shape menu offers a dashed rectangle");
+            click(item("editorBrushSize", viewer_));
+            auto *brush = item("editorBrushRuler", viewer_);
+            check(brush && waitFor([&] { return brush->isVisible(); })
+                  && brush->property("minimum").toInt() == 1 && brush->property("maximum").toInt() == 20,
+                  "the brush ruler spans sizes 1 through 20");
+            edits->mark(PhotoEdits::DashedRectangle, {QPointF(.1, .1), QPointF(.9, .9)}, Qt::red, .02);
+            click(cancel);
+            check(normalChrome && expanded() && !edits->dirty(), "cancelling Select removes its provisional marks");
             edits->rotate(1);
             check(edits->size() == source.transposed(), "the real editor rotates the draft");
             edits->crop(QRectF(.25, .25, .5, .5));
