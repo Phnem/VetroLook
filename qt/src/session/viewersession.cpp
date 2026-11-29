@@ -57,6 +57,7 @@ void ViewerSession::open(const QString &id)
         return;
 
     cancelPending();
+    networkVideo_ = false;
     const int source = backend_.indexOf(id);
     currentId_ = id;
     asset_ = source < 0 ? AssetInfo{id, {}, {}} : backend_.assetAt(source);
@@ -67,6 +68,25 @@ void ViewerSession::open(const QString &id)
         return;
     }
     request();
+}
+
+bool ViewerSession::openVideoAddress(const QString &address)
+{
+    const QUrl url(address.trimmed(), QUrl::StrictMode);
+    if (!url.isValid() || url.host().isEmpty()
+        || (url.scheme() != QStringLiteral("https") && url.scheme() != QStringLiteral("http")))
+        return false;
+    cancelPending();
+    networkVideo_ = true;
+    currentId_ = QStringLiteral("video-address-") + QString::number(++lastRequest_);
+    asset_ = {};
+    asset_.id = currentId_;
+    asset_.videoPath = url.toString(QUrl::FullyEncoded);
+    asset_.name = url.fileName().isEmpty() ? url.host() : url.fileName();
+    setFrame({});
+    emit selectionChanged();
+    setState(Ready);
+    return true;
 }
 
 void ViewerSession::openRow(int row)
@@ -95,6 +115,7 @@ void ViewerSession::close()
         return;
     cancelPending();
     currentId_.clear();
+    networkVideo_ = false;
     asset_ = {};
     setFrame({});
     emit selectionChanged();
@@ -164,7 +185,7 @@ void ViewerSession::acceptFailure(quint64 request, const QString &message)
 
 void ViewerSession::revalidate()
 {
-    if (state_ == Closed)
+    if (state_ == Closed || networkVideo_)
         return;
     const int source = backend_.indexOf(currentId_);
     if (source < 0) {

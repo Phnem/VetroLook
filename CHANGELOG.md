@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.5 Alpha — 2026-11-29 (pre-release)
+
+- Ported the 2.4.1 two-row Tokyo Glass video dock with play and pause, skip controls, volume, separate audio and subtitle track menus, playback speed, full screen and compact picture in picture.
+- Added local hover and scrub previews, a glass overlay for plain-text subtitles and direct HTTP(S) video addresses.
+- Restored chapter jumps, frame stepping, delay controls, A–B loops, video zoom, frame snapshots, local resume and automatic advance within a folder.
+
 ## 3.0.4 Beta — 2026-11-29
 
 - Replaced the system stroke-color dialog with an animated Tokyo Glass popover inside Draw and Select.

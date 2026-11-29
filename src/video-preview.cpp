@@ -1,5 +1,6 @@
 // Vetro Look, GPL-3.0-or-later.
 #include "video-preview.h"
+#include <cmath>
 #include "image-frame.h"
 
 #include <mpv/client.h>
@@ -114,6 +115,9 @@ struct VideoPreview::Data {
     mpv_handle *player = nullptr;
     mpv_render_context *renderer = nullptr;
     State state;
+    bool thumbnail = false;
+    bool glassSubtitles = false;
+    std::string subtitleCodec;
 
     ~Data()
     {
@@ -132,6 +136,16 @@ struct VideoPreview::Data {
         api.free(value);
         return result;
     }
+
+    template<class T> T property(const char *name, mpv_format format, T fallback = {})
+    {
+        T value = fallback;
+        return api.get(player, name, format, &value) >= 0 ? value : fallback;
+    }
+    template<class T> void set(const char *name, mpv_format format, T value)
+    {
+        api.set(player, name, format, &value);
+    }
 };
 
 VideoPreview::VideoPreview(std::unique_ptr<Data> data) : data_(std::move(data)) {}
@@ -143,9 +157,10 @@ std::shared_ptr<VideoPreview> VideoPreview::create(const std::filesystem::path &
 }
 
 std::shared_ptr<VideoPreview> VideoPreview::createPlayer(const std::filesystem::path &directory,
-                                                         std::string &error, bool cover)
+                                                         std::string &error, bool cover, double timestamp)
 {
     auto data = std::make_unique<Data>(directory);
+    data->thumbnail = cover;
     if (!data->api.load()) {
         error = "The libmpv runtime could not be loaded.";
         return {};
@@ -164,7 +179,7 @@ std::shared_ptr<VideoPreview> VideoPreview::createPlayer(const std::filesystem::
     const char *options[][2] = {
         {"vo", "libmpv"}, {"config", "no"}, {"terminal", "no"}, {"osc", "no"},
         {"idle", "yes"}, {"keep-open", "yes"}, {"input-default-bindings", "no"},
-        {"input-media-keys", "no"}, {"ytdl", "no"}, {"sub-auto", "fuzzy"},
+        {"input-media-keys", "no"}, {"ytdl", "no"}, {"sub-auto", "fuzzy"}, {"sub-file-paths", "subs"},
 #ifdef _WIN32
         {"hwdec", "d3d11va"},
 #else
@@ -181,6 +196,10 @@ std::shared_ptr<VideoPreview> VideoPreview::createPlayer(const std::filesystem::
         };
         for (const auto &option : coverOptions)
             data->api.option(data->player, option[0], option[1]);
+        if (timestamp >= 0) {
+            const auto start = std::to_string(timestamp);
+            data->api.option(data->player, "start", start.c_str());
+        }
     }
     const int result = data->api.initialize(data->player);
     if (result < 0) {
@@ -191,14 +210,14 @@ std::shared_ptr<VideoPreview> VideoPreview::createPlayer(const std::filesystem::
 }
 
 std::shared_ptr<Image> VideoPreview::cover(const std::filesystem::path &directory, const std::filesystem::path &path,
-                                          unsigned edge, const std::function<bool()> &cancelled)
+                                          unsigned edge, const std::function<bool()> &cancelled, double timestamp)
 {
     using namespace std::chrono_literals;
     std::error_code fileError;
     if (!edge || cancelled() || !std::filesystem::is_regular_file(path, fileError))
         return {};
     std::string error;
-    auto player = createPlayer(directory, error, true);
+    auto player = createPlayer(directory, error, true, timestamp);
     const auto utf8 = path.u8string();
     if (!player || !player->attachSoftware() || !player->open(std::string(utf8.begin(), utf8.end())))
         return {};
@@ -233,7 +252,7 @@ std::shared_ptr<Image> VideoPreview::cover(const std::filesystem::path &director
                             frame->pixels[i] = 255;
                         // Some clips open on black. Try once inside the clip
                         // and keep its first decoded frame if seeking fails.
-                        if (!firstFrame && state.duration > .5 && darkCover(*frame)) {
+                        if (timestamp < 0 && !firstFrame && state.duration > .5 && darkCover(*frame)) {
                             firstFrame = std::move(frame);
                             player->seek(std::min(1.5, state.duration * .35));
                             continue;
@@ -265,6 +284,89 @@ void VideoPreview::seek(double seconds)
     data_->api.set(data_->player, "time-pos", MPV_FORMAT_DOUBLE, &seconds);
 }
 
+void VideoPreview::setVolume(double percent)
+{
+    data_->set("volume", MPV_FORMAT_DOUBLE, std::clamp(percent, 0., 100.));
+    data_->set("mute", MPV_FORMAT_FLAG, 0);
+}
+
+void VideoPreview::toggleMute()
+{
+    const char *args[] = {"cycle", "mute", nullptr};
+    data_->api.command(data_->player, args);
+}
+
+void VideoPreview::setSpeed(double rate)
+{
+    data_->set("speed", MPV_FORMAT_DOUBLE, std::clamp(rate, .25, 4.));
+}
+
+void VideoPreview::adjustDelay(bool subtitles, double seconds)
+{
+    const char *name = subtitles ? "sub-delay" : "audio-delay";
+    const auto current = data_->property<double>(name, MPV_FORMAT_DOUBLE);
+    data_->set(name, MPV_FORMAT_DOUBLE, std::round((current + seconds) * 100) / 100);
+}
+
+void VideoPreview::stepFrame(int direction)
+{
+    const char *args[] = {direction > 0 ? "frame-step" : "frame-back-step", nullptr};
+    data_->api.command(data_->player, args);
+}
+
+void VideoPreview::jumpChapter(int direction)
+{
+    const char *args[] = {"add", "chapter", direction > 0 ? "1" : "-1", nullptr};
+    data_->api.command(data_->player, args);
+}
+
+void VideoPreview::toggleLoop()
+{
+    const char *args[] = {"ab-loop", nullptr};
+    data_->api.command(data_->player, args);
+}
+
+void VideoPreview::setZoom(double scale)
+{
+    data_->set("video-zoom", MPV_FORMAT_DOUBLE, std::log2(std::clamp(scale, 1., 8.)));
+}
+
+bool VideoPreview::screenshot(const std::string &utf8Path)
+{
+    const char *args[] = {"screenshot-to-file", utf8Path.c_str(), "video", nullptr};
+    return data_->api.command(data_->player, args) >= 0;
+}
+
+std::vector<VideoPreview::Track> VideoPreview::tracks(bool subtitles) const
+{
+    auto &d = *data_;
+    std::vector<Track> result;
+    const auto count = d.property<int64_t>("track-list/count", MPV_FORMAT_INT64);
+    for (int64_t i = 0; i < count; ++i) {
+        const auto path = "track-list/" + std::to_string(i) + "/";
+        if (d.property((path + "type").c_str()) != (subtitles ? "sub" : "audio"))
+            continue;
+        Track track;
+        track.id = d.property<int64_t>((path + "id").c_str(), MPV_FORMAT_INT64);
+        track.selected = d.property<int>((path + "selected").c_str(), MPV_FORMAT_FLAG) != 0;
+        track.label = d.property((path + "title").c_str());
+        if (track.label.empty())
+            track.label = d.property((path + "lang").c_str());
+        if (track.label.empty())
+            track.label = d.property((path + "codec").c_str());
+        result.push_back(std::move(track));
+    }
+    return result;
+}
+
+void VideoPreview::selectTrack(bool subtitles, int64_t id)
+{
+    const char *args[] = {"set", subtitles ? "sid" : "aid", nullptr, nullptr};
+    const auto value = id > 0 ? std::to_string(id) : std::string("no");
+    args[2] = value.c_str();
+    data_->api.command(data_->player, args);
+}
+
 VideoPreview::State VideoPreview::poll()
 {
     auto &d = *data_;
@@ -288,6 +390,26 @@ VideoPreview::State VideoPreview::poll()
     s.paused = paused;
     s.width = int(width);
     s.height = int(height);
+    if (s.loaded && !d.thumbnail) {
+        s.ended = !!d.property<int>("eof-reached", MPV_FORMAT_FLAG);
+        s.seekable = !!d.property<int>("seekable", MPV_FORMAT_FLAG);
+        s.muted = !!d.property<int>("mute", MPV_FORMAT_FLAG);
+        s.volume = d.property<double>("volume", MPV_FORMAT_DOUBLE, 100);
+        s.speed = d.property<double>("speed", MPV_FORMAT_DOUBLE, 1);
+        s.audioDelay = d.property<double>("audio-delay", MPV_FORMAT_DOUBLE);
+        s.subtitleDelay = d.property<double>("sub-delay", MPV_FORMAT_DOUBLE);
+        s.chapterCount = int(d.property<int64_t>("chapters", MPV_FORMAT_INT64));
+        s.loopStart = d.property<double>("ab-loop-a", MPV_FORMAT_DOUBLE, -1);
+        s.loopEnd = d.property<double>("ab-loop-b", MPV_FORMAT_DOUBLE, -1);
+        const auto codec = d.property("current-tracks/sub/codec");
+        if (codec != d.subtitleCodec) {
+            d.subtitleCodec = codec;
+            d.glassSubtitles = codec == "subrip" || codec == "srt" || codec == "webvtt"
+                            || codec == "text" || codec == "mov_text";
+            d.set("sub-visibility", MPV_FORMAT_FLAG, int(!d.glassSubtitles));
+        }
+        s.subtitle = d.glassSubtitles ? d.property("sub-text") : std::string{};
+    }
 #ifdef _WIN32
     s.d3d11Decode = d.property("hwdec-current") == "d3d11va";
     const auto gamma = d.property("video-params/gamma");

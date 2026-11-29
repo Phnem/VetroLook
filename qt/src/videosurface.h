@@ -7,7 +7,9 @@
 #else
 #include <QQuickRhiItem>
 #endif
+#include <QImage>
 #include <QTimer>
+#include <QVariantList>
 #include <qqmlintegration.h>
 #include <memory>
 
@@ -30,6 +32,19 @@ class VideoSurface : public QQuickRhiItem {
     Q_PROPERTY(double duration READ duration NOTIFY playbackChanged)
     Q_PROPERTY(bool paused READ paused NOTIFY playbackChanged)
     Q_PROPERTY(bool playingVideo READ playingVideo NOTIFY playbackChanged)
+    Q_PROPERTY(bool seekable MEMBER seekable_ NOTIFY playbackChanged)
+    Q_PROPERTY(bool muted MEMBER muted_ NOTIFY playbackChanged)
+    Q_PROPERTY(double volume MEMBER volume_ NOTIFY playbackChanged)
+    Q_PROPERTY(double speed MEMBER speed_ NOTIFY playbackChanged)
+    Q_PROPERTY(double audioDelay MEMBER audioDelay_ NOTIFY playbackChanged)
+    Q_PROPERTY(double subtitleDelay MEMBER subtitleDelay_ NOTIFY playbackChanged)
+    Q_PROPERTY(int chapterCount MEMBER chapterCount_ NOTIFY playbackChanged)
+    Q_PROPERTY(double loopStart MEMBER loopStart_ NOTIFY playbackChanged)
+    Q_PROPERTY(double loopEnd MEMBER loopEnd_ NOTIFY playbackChanged)
+    Q_PROPERTY(QString subtitle MEMBER subtitle_ NOTIFY playbackChanged)
+    Q_PROPERTY(QSize videoSize MEMBER videoSize_ NOTIFY playbackChanged)
+    Q_PROPERTY(double zoom MEMBER zoom_ NOTIFY playbackChanged)
+    Q_PROPERTY(QImage previewFrame READ previewFrame NOTIFY previewChanged)
 
 public:
     explicit VideoSurface(QQuickItem *parent = nullptr);
@@ -42,10 +57,26 @@ public:
     bool playingVideo() const { return loaded_; }
     bool hardwareDecoding() const { return hardwareDecoding_; }
     bool superResolutionRequested() const { return appliedScale_ > 1; }
+    QImage previewFrame() const { return previewFrame_; }
 
     void setSource(const QString &path);
+    Q_INVOKABLE void retry();
     Q_INVOKABLE void togglePlayback();
     Q_INVOKABLE void seek(double seconds);
+    Q_INVOKABLE void seekBy(double seconds);
+    Q_INVOKABLE void stepFrame(int direction);
+    Q_INVOKABLE void setVolume(double percent);
+    Q_INVOKABLE void toggleMute();
+    Q_INVOKABLE void setSpeed(double rate);
+    Q_INVOKABLE void adjustDelay(bool subtitles, double seconds);
+    Q_INVOKABLE void jumpChapter(int direction);
+    Q_INVOKABLE void toggleLoop();
+    Q_INVOKABLE void setZoom(double scale);
+    Q_INVOKABLE QString saveFrame();
+    Q_INVOKABLE QVariantList tracks(bool subtitles) const;
+    Q_INVOKABLE void selectTrack(bool subtitles, qint64 id);
+    Q_INVOKABLE void requestPreview(double seconds);
+    Q_INVOKABLE void clearPreview();
 #ifdef Q_OS_LINUX
 protected:
     void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
@@ -56,12 +87,16 @@ protected:
 signals:
     void sourceChanged();
     void playbackChanged();
+    void playbackEnded();
+    void previewChanged();
 
 private:
     friend class VideoRenderer;
     void failed(const QString &message);
     void attached(bool rtx, const QSize &pixels);
     void poll();
+    void saveResume() const;
+    QString resumeKey() const;
 #ifdef Q_OS_LINUX
     void softwareFrame();
     QTimer frameTimer_;
@@ -69,12 +104,18 @@ private:
 
     std::shared_ptr<VideoEvents> events_;
     std::shared_ptr<VideoPreview> player_;
-    QString source_, error_;
+    QString source_, error_, subtitle_;
     QTimer timer_;
     QTimer startupTimer_;
     QSize output_;
+    QSize videoSize_;
+    QImage previewFrame_;
     double position_ = 0, duration_ = 0, appliedScale_ = 1, testedScale_ = 1;
+    double volume_ = 100, speed_ = 1, audioDelay_ = 0, subtitleDelay_ = 0;
+    double loopStart_ = -1, loopEnd_ = -1, zoom_ = 1;
+    int chapterCount_ = 0;
     bool loaded_ = false, paused_ = false, rtx_ = false, opened_ = false;
+    bool seekable_ = false, muted_ = false, ended_ = false;
     bool hardwareDecoding_ = false;
 };
 

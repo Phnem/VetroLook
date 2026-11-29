@@ -51,6 +51,7 @@ public:
     QSize frameSize() const { return frame_.size(); }
 
     Q_INVOKABLE void open(const QString &id);
+    Q_INVOKABLE bool openVideoAddress(const QString &address);
     Q_INVOKABLE void openRow(int row);  // A row of the gallery model.
     Q_INVOKABLE void step(int offset);  // Neighbour in the gallery's order.
     Q_INVOKABLE void retry();
@@ -82,6 +83,7 @@ private:
     QImage frame_;
     quint64 lastRequest_ = 0;
     quint64 pending_ = 0;  // 0 means no answer is expected.
+    bool networkVideo_ = false;
 };
 
 }  // namespace vetro

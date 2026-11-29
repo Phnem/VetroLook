@@ -2,12 +2,23 @@
 #include "videosurface.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
 #include <QPointer>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QThread>
+#include <QThreadPool>
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 
 #ifdef VETRO_QT_HAS_VIDEO
 #include "video-preview.h"
 #include "enhance.h"
+#include "image-frame.h"
 #include <QQuickWindow>
 #ifndef Q_OS_LINUX
 #include <QOpenGLContext>
@@ -27,7 +38,10 @@ namespace vetro {
 
 #ifdef VETRO_QT_HAS_VIDEO
 struct VideoEvents : QObject {
+    // Queued calls already belong to this receiver. A shared reference in one
+    // of those calls can trigger deleteLater() during Qt's event-queue cleanup.
     QPointer<VideoSurface> item;
+    std::atomic_uint previewSerial{0};
 };
 
 #ifndef Q_OS_LINUX
@@ -88,8 +102,8 @@ private:
             attached_ = attach();
             if (!attached_) {
                 failed_ = true;
-                auto events = events_;
-                QMetaObject::invokeMethod(events.get(), [events] {
+                auto *events = events_.get();
+                QMetaObject::invokeMethod(events, [events] {
                     if (events->item)
                         events->item->failed(VideoSurface::tr("Could not initialize video on this graphics backend."));
                 }, Qt::QueuedConnection);
@@ -99,8 +113,8 @@ private:
         }
         if (size != size_) {
             size_ = size;
-            auto events = events_;
-            QMetaObject::invokeMethod(events.get(), [events, rtx = rtx_, size] {
+            auto *events = events_.get();
+            QMetaObject::invokeMethod(events, [events, rtx = rtx_, size] {
                 if (events->item)
                     events->item->attached(rtx, size);
             }, Qt::QueuedConnection);
@@ -199,9 +213,12 @@ VideoSurface::VideoSurface(QQuickItem *parent)
 
 VideoSurface::~VideoSurface()
 {
+    saveResume();
 #ifdef VETRO_QT_HAS_VIDEO
-    if (events_)
+    if (events_) {
+        ++events_->previewSerial;
         events_->item.clear();
+    }
 #ifdef Q_OS_LINUX
     if (player_)
         player_->detachRenderer();
@@ -213,6 +230,8 @@ void VideoSurface::setSource(const QString &path)
 {
     if (source_ == path)
         return;
+    saveResume();
+    clearPreview();
     timer_.stop();
     startupTimer_.stop();
 #ifdef Q_OS_LINUX
@@ -232,7 +251,15 @@ void VideoSurface::setSource(const QString &path)
 #endif
     events_.reset();
     output_ = {};
+    videoSize_ = {};
     position_ = duration_ = 0;
+    volume_ = 100;
+    speed_ = zoom_ = 1;
+    subtitleDelay_ = audioDelay_ = 0;
+    loopStart_ = loopEnd_ = -1;
+    chapterCount_ = 0;
+    seekable_ = muted_ = ended_ = false;
+    subtitle_.clear();
     appliedScale_ = testedScale_ = 1;
     loaded_ = paused_ = rtx_ = opened_ = false;
     hardwareDecoding_ = false;
@@ -286,6 +313,15 @@ void VideoSurface::failed(const QString &message)
     emit playbackChanged();
 }
 
+void VideoSurface::retry()
+{
+    if (error_.isEmpty() || source_.isEmpty())
+        return;
+    const auto path = source_;
+    source_.clear();
+    setSource(path);
+}
+
 void VideoSurface::attached(bool rtx, const QSize &pixels)
 {
     output_ = pixels;
@@ -312,8 +348,14 @@ void VideoSurface::poll()
         return;
     }
     hardwareDecoding_ = state.d3d11Decode;
-    if (state.loaded)
+    if (state.loaded) {
         startupTimer_.stop();
+        if (!loaded_ && state.seekable && state.duration > 20 && QFileInfo::exists(source_)) {
+            const auto resume = QSettings().value(resumeKey(), 0).toDouble();
+            if (resume > 5 && resume < state.duration - 5)
+                player_->seek(resume);
+        }
+    }
 #ifdef _WIN32
     SYSTEM_POWER_STATUS power{};
     const bool knownPower = GetSystemPowerStatus(&power) != 0;
@@ -335,32 +377,263 @@ void VideoSurface::poll()
             appliedScale_ = scale;
     }
 #endif
+    const auto subtitle = QString::fromStdString(state.subtitle);
+    const auto size = QSize(state.width, state.height);
+    const bool finished = state.ended && !ended_;
+    ended_ = state.ended;
     if (loaded_ != state.loaded || paused_ != state.paused ||
-        duration_ != state.duration || position_ != state.position) {
+        duration_ != state.duration || position_ != state.position || seekable_ != state.seekable ||
+        muted_ != state.muted || volume_ != state.volume || speed_ != state.speed ||
+        subtitle_ != subtitle || videoSize_ != size || chapterCount_ != state.chapterCount ||
+        audioDelay_ != state.audioDelay || subtitleDelay_ != state.subtitleDelay ||
+        loopStart_ != state.loopStart || loopEnd_ != state.loopEnd) {
         loaded_ = state.loaded;
         paused_ = state.paused;
         duration_ = state.duration;
         position_ = state.position;
+        seekable_ = state.seekable;
+        muted_ = state.muted;
+        volume_ = state.volume;
+        speed_ = state.speed;
+        subtitle_ = subtitle;
+        videoSize_ = size;
+        chapterCount_ = state.chapterCount;
+        audioDelay_ = state.audioDelay;
+        subtitleDelay_ = state.subtitleDelay;
+        loopStart_ = state.loopStart;
+        loopEnd_ = state.loopEnd;
         emit playbackChanged();
     }
+    if (finished)
+        emit playbackEnded();
 #endif
 }
 
 void VideoSurface::togglePlayback()
 {
 #ifdef VETRO_QT_HAS_VIDEO
-    if (player_ && loaded_)
+    if (player_ && loaded_) {
+        if (ended_ && seekable_)
+            player_->seek(0);
         player_->setPaused(!paused_);
+        poll();
+    }
 #endif
 }
 
 void VideoSurface::seek(double seconds)
 {
 #ifdef VETRO_QT_HAS_VIDEO
-    if (player_ && loaded_)
-        player_->seek(seconds);
+    if (player_ && loaded_ && seekable_ && std::isfinite(seconds))
+        player_->seek(std::clamp(seconds, 0., std::max(0., duration_)));
 #else
     Q_UNUSED(seconds);
+#endif
+}
+
+void VideoSurface::seekBy(double seconds)
+{
+    seek(position_ + seconds);
+}
+
+void VideoSurface::stepFrame(int direction)
+{
+#ifdef VETRO_QT_HAS_VIDEO
+    if (player_ && loaded_)
+        player_->stepFrame(direction);
+#else
+    Q_UNUSED(direction);
+#endif
+}
+
+void VideoSurface::setVolume(double percent)
+{
+#ifdef VETRO_QT_HAS_VIDEO
+    if (player_ && loaded_ && std::isfinite(percent)) {
+        player_->setVolume(percent);
+        poll();
+    }
+#else
+    Q_UNUSED(percent);
+#endif
+}
+
+void VideoSurface::toggleMute()
+{
+#ifdef VETRO_QT_HAS_VIDEO
+    if (player_ && loaded_) {
+        player_->toggleMute();
+        poll();
+    }
+#endif
+}
+
+void VideoSurface::setSpeed(double rate)
+{
+#ifdef VETRO_QT_HAS_VIDEO
+    if (player_ && loaded_ && std::isfinite(rate)) {
+        player_->setSpeed(rate);
+        poll();
+    }
+#else
+    Q_UNUSED(rate);
+#endif
+}
+
+void VideoSurface::adjustDelay(bool subtitles, double seconds)
+{
+#ifdef VETRO_QT_HAS_VIDEO
+    if (player_ && loaded_ && std::isfinite(seconds)) {
+        player_->adjustDelay(subtitles, seconds);
+        poll();
+    }
+#else
+    Q_UNUSED(subtitles);
+    Q_UNUSED(seconds);
+#endif
+}
+
+void VideoSurface::jumpChapter(int direction)
+{
+#ifdef VETRO_QT_HAS_VIDEO
+    if (player_ && loaded_ && chapterCount_ > 0)
+        player_->jumpChapter(direction);
+#else
+    Q_UNUSED(direction);
+#endif
+}
+
+void VideoSurface::toggleLoop()
+{
+#ifdef VETRO_QT_HAS_VIDEO
+    if (player_ && loaded_ && seekable_) {
+        player_->toggleLoop();
+        poll();
+    }
+#endif
+}
+
+void VideoSurface::setZoom(double scale)
+{
+#ifdef VETRO_QT_HAS_VIDEO
+    if (player_ && loaded_ && std::isfinite(scale)) {
+        zoom_ = std::clamp(scale, 1., 8.);
+        player_->setZoom(zoom_);
+        emit playbackChanged();
+    }
+#else
+    Q_UNUSED(scale);
+#endif
+}
+
+QVariantList VideoSurface::tracks(bool subtitles) const
+{
+    QVariantList result;
+#ifdef VETRO_QT_HAS_VIDEO
+    if (player_ && loaded_) {
+        for (const auto &track : player_->tracks(subtitles))
+            result.append(QVariantMap{{"id", qint64(track.id)},
+                                      {"label", QString::fromStdString(track.label)},
+                                      {"selected", track.selected}});
+    }
+#else
+    Q_UNUSED(subtitles);
+#endif
+    return result;
+}
+
+void VideoSurface::selectTrack(bool subtitles, qint64 id)
+{
+#ifdef VETRO_QT_HAS_VIDEO
+    if (player_ && loaded_) {
+        player_->selectTrack(subtitles, id);
+        poll();
+    }
+#else
+    Q_UNUSED(subtitles);
+    Q_UNUSED(id);
+#endif
+}
+
+QString VideoSurface::saveFrame()
+{
+#ifdef VETRO_QT_HAS_VIDEO
+    if (player_ && loaded_) {
+        const QDir directory(QStandardPaths::writableLocation(QStandardPaths::PicturesLocation));
+        if (!directory.exists() && !QDir().mkpath(directory.absolutePath()))
+            return {};
+        const auto name = QFileInfo(source_).completeBaseName().left(80);
+        const auto now = QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz");
+        const auto path = directory.filePath(name + "-" + now + ".png");
+        if (!QFileInfo::exists(path) && player_->screenshot(path.toUtf8().toStdString()))
+            return QDir::toNativeSeparators(path);
+    }
+#endif
+    return {};
+}
+
+QString VideoSurface::resumeKey() const
+{
+    const auto file = QFileInfo(source_);
+    const auto key = file.absoluteFilePath() + '|' + QString::number(file.size()) + '|'
+                   + QString::number(file.lastModified().toMSecsSinceEpoch());
+    return QStringLiteral("video/resume/") + QString::fromLatin1(QCryptographicHash::hash(key.toUtf8(),
+                                                                                       QCryptographicHash::Sha256).toHex());
+}
+
+void VideoSurface::saveResume() const
+{
+    if (!loaded_ || !seekable_ || duration_ <= 20 || !QFileInfo::exists(source_))
+        return;
+    QSettings settings;
+    if (position_ > 5 && position_ < duration_ - 5)
+        settings.setValue(resumeKey(), position_);
+    else
+        settings.remove(resumeKey());
+}
+
+void VideoSurface::requestPreview(double seconds)
+{
+#ifdef VETRO_QT_HAS_VIDEO
+    if (!events_ || !seekable_ || !std::isfinite(seconds) || !QFileInfo::exists(source_))
+        return;
+    const auto events = events_;
+    const auto serial = ++events->previewSerial;
+    const auto clip = QFileInfo(source_).filesystemFilePath();
+    const auto directory = QFileInfo(QCoreApplication::applicationDirPath()).filesystemFilePath();
+    const auto target = std::clamp(seconds, 0., std::max(0., duration_ - .1));
+    static QThreadPool pool;
+    static const bool configured = [] { pool.setMaxThreadCount(1); pool.setThreadPriority(QThread::LowPriority); return true; }();
+    Q_UNUSED(configured);
+    pool.start([events, serial, clip, directory, target] {
+        const auto cancelled = [&] { return events->previewSerial.load() != serial; };
+        const auto frame = VideoPreview::cover(directory, clip, 336, cancelled, target);
+        if (!frame || cancelled())
+            return;
+        const QImage image(frame->pixels.data(), int(frame->w), int(frame->h), int(frame->w * 4),
+                           QImage::Format_RGB32);
+        auto *receiver = events.get();
+        QMetaObject::invokeMethod(receiver, [receiver, serial, image = image.copy()] {
+            if (receiver->item && receiver->previewSerial.load() == serial) {
+                receiver->item->previewFrame_ = image;
+                emit receiver->item->previewChanged();
+            }
+        }, Qt::QueuedConnection);
+    });
+#else
+    Q_UNUSED(seconds);
+#endif
+}
+
+void VideoSurface::clearPreview()
+{
+#ifdef VETRO_QT_HAS_VIDEO
+    if (events_)
+        ++events_->previewSerial;
+    if (!previewFrame_.isNull()) {
+        previewFrame_ = {};
+        emit previewChanged();
+    }
 #endif
 }
 

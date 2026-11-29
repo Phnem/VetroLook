@@ -98,6 +98,7 @@ public:
 
     Q_INVOKABLE int rowOf(const QString &id) const;  // -1 when not visible
     Q_INVOKABLE QString idAt(int row) const;         // empty when out of range
+    Q_INVOKABLE int nextVideoRow(int row) const;     // next visible video in the same folder
     // Clicking the active field reverses it; another field starts in its
     // natural direction (names A to Z, newest and largest first).
     Q_INVOKABLE void sortBy(SortField field);

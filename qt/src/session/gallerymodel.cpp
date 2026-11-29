@@ -452,6 +452,19 @@ QString GalleryModel::idAt(int row) const
     return row < 0 || row >= rowCount() ? QString() : backend_.assetAt(rows_[size_t(row)]).id;
 }
 
+int GalleryModel::nextVideoRow(int row) const
+{
+    if (row < 0 || row >= rowCount())
+        return -1;
+    const auto folder = backend_.assetAt(rows_[size_t(row)]).folder;
+    for (int i = row + 1; i < rowCount(); ++i) {
+        const auto candidate = backend_.assetAt(rows_[size_t(i)]);
+        if (candidate.folder == folder && !candidate.videoPath.isEmpty())
+            return i;
+    }
+    return -1;
+}
+
 // ---------------------------------------------------------------- folders --
 
 FolderModel::FolderModel(GalleryModel &gallery, QObject *parent)

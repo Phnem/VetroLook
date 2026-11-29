@@ -258,14 +258,77 @@ FocusScope {
             edits.copyPhoto(session.frame, session.filePath, turns)
     }
     function showChrome() {
-        leaveDelay.stop()
         chromeShown = true
+        if (video)
+            leaveDelay.restart()
+        else
+            leaveDelay.stop()
     }
-    function timeLabel(seconds) {
-        const whole = Math.max(0, Math.floor(seconds))
-        return Math.floor(whole / 60) + ":" + String(whole % 60).padStart(2, "0")
+    function handleVideoKey(event) {
+        if (!player || event.modifiers & (Qt.AltModifier | Qt.MetaModifier))
+            return false
+        const control = event.modifiers & Qt.ControlModifier
+        const shift = event.modifiers & Qt.ShiftModifier
+        if (control) {
+            if (event.key !== Qt.Key_Left && event.key !== Qt.Key_Right)
+                return false
+            navigate(session.currentRow + (event.key === Qt.Key_Right ? 1 : -1), event.isAutoRepeat)
+            return true
+        }
+        switch (event.key) {
+        case Qt.Key_Space: player.togglePlayback(); break
+        case Qt.Key_Left:
+        case Qt.Key_Right:
+            const direction = event.key === Qt.Key_Right ? 1 : -1
+            if (shift)
+                player.stepFrame(direction)
+            else
+                player.seekBy(direction * transport.seekStep)
+            break
+        case Qt.Key_Period: player.stepFrame(1); break
+        case Qt.Key_Comma: player.stepFrame(-1); break
+        case Qt.Key_PageUp: player.jumpChapter(-1); break
+        case Qt.Key_PageDown: player.jumpChapter(1); break
+        case Qt.Key_Z: transport.delay(true, shift ? .1 : -.1); break
+        case Qt.Key_X: transport.delay(false, shift ? .1 : -.1); break
+        case Qt.Key_L: if (!event.isAutoRepeat) transport.showLoop(); break
+        case Qt.Key_S: if (!event.isAutoRepeat) transport.captureFrame(); break
+        case Qt.Key_M: if (!event.isAutoRepeat) player.toggleMute(); break
+        case Qt.Key_P: if (!event.isAutoRepeat) window.toggleVideoPip(player.videoSize); break
+        case Qt.Key_T: if (window.videoPip && !event.isAutoRepeat) window.toggleVideoPin(); else return false; break
+        case Qt.Key_0:
+        case Qt.Key_1: player.setZoom(1); break
+        case Qt.Key_Plus:
+        case Qt.Key_Equal: player.setZoom(player.zoom * 1.25); break
+        case Qt.Key_Minus: player.setZoom(player.zoom / 1.25); break
+        case Qt.Key_Escape:
+            if (transport.panel.length)
+                transport.panel = ""
+            else if (window.videoPip)
+                window.leaveVideoPip()
+            else if (window.visibility === Window.FullScreen)
+                window.toggleFullScreen()
+            else
+                return false
+            break
+        default: return false
+        }
+        return true
+    }
+    function playFollowingVideo() {
+        const id = session.currentId
+        Qt.callLater(() => {
+            if (id === session.currentId && video)
+                navigate(gallery.nextVideoRow(session.currentRow), false)
+        })
     }
 
+    onVideoChanged: {
+        if (!video && window.videoPip)
+            window.leaveVideoPip()
+        if (visible)
+            showChrome()
+    }
     onVisibleChanged: {
         if (visible) {
             showChrome()
@@ -280,6 +343,7 @@ FocusScope {
         target: viewer.session
         function onSelectionChanged() {
             if (viewer.viewedId !== viewer.session.currentId) {
+                transport.panel = ""
                 if (viewer.session.currentId.length === 0)
                     viewer.stopSlide()
                 viewer.viewedId = viewer.session.currentId
@@ -308,6 +372,11 @@ FocusScope {
     }
 
     Keys.onPressed: event => {
+        if (video && handleVideoKey(event)) {
+            showChrome()
+            event.accepted = true
+            return
+        }
         if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
             return
         if (toolMode.length > 0) {
@@ -318,12 +387,6 @@ FocusScope {
                     editorLoader.item.finishTool(false)
                 event.accepted = true
             }
-            return
-        }
-        if (event.key === Qt.Key_Space && player) {
-            player.togglePlayback()
-            showChrome()
-            event.accepted = true
             return
         }
         switch (event.key) {
@@ -384,8 +447,11 @@ FocusScope {
     }
     Timer {
         id: leaveDelay
-        interval: 600
-        onTriggered: { if (viewer.openPanel.length === 0) viewer.chromeShown = false }
+        interval: viewer.video ? viewer.window.videoPip ? 1050 : 2400 : 600
+        onTriggered: {
+            if (viewer.openPanel.length === 0 && (!viewer.video || !transport.interacting))
+                viewer.chromeShown = false
+        }
     }
 
     Item {
@@ -460,6 +526,7 @@ FocusScope {
             sourceComponent: VideoSurface {
                 objectName: "videoSurface"
                 source: viewer.session.videoPath
+                onPlaybackEnded: viewer.playFollowingVideo()
             }
         }
     }
@@ -472,6 +539,12 @@ FocusScope {
         cursorShape: viewer.zoom > 1 ? (pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : Qt.ArrowCursor
         onPressed: mouse => {
             viewer.forceActiveFocus()
+            if (viewer.video) {
+                transport.panel = ""
+                viewer.showChrome()
+                if (viewer.window.videoPip)
+                    viewer.window.startSystemMove()
+            }
             if (viewer.toolMode.length === 0)
                 viewer.openPanel = ""
             grabbed = Qt.point(mouse.x, mouse.y)
@@ -483,12 +556,17 @@ FocusScope {
                                                 viewer.zoomGoal)
         }
         onDoubleClicked: {
-            if (viewer.ready && viewer.toolMode.length === 0)
+            if (viewer.video)
+                viewer.window.toggleFullScreen()
+            else if (viewer.ready && viewer.toolMode.length === 0)
                 viewer.toggleFill()
         }
         onWheel: wheel => {
-            if (viewer.ready) {
-                const delta = wheel.pixelDelta.y !== 0 ? wheel.pixelDelta.y * 3 : wheel.angleDelta.y
+            const delta = wheel.pixelDelta.y !== 0 ? wheel.pixelDelta.y * 3 : wheel.angleDelta.y
+            if (viewer.video && viewer.player) {
+                viewer.player.setZoom(viewer.player.zoom * Math.pow(1.25, delta / 120))
+                viewer.showChrome()
+            } else if (viewer.ready) {
                 viewer.zoomTo(viewer.zoomGoal * Math.pow(1.2, delta / 120), Qt.point(wheel.x, wheel.y))
             }
         }
@@ -499,7 +577,16 @@ FocusScope {
         objectName: "viewerFrost"
         anchors.fill: parent
         content: content
-        active: viewer.visible && (chrome.visible || viewer.failed)
+        active: viewer.visible && (chrome.visible || subtitles.visible || viewer.failed)
+    }
+
+    VideoCaptions {
+        id: subtitles
+        objectName: "videoCaptions"
+        frost: viewer.editorFrost
+        cue: viewer.player?.subtitle ?? ""
+        bottomMargin: viewer.chromeShown ? viewer.window.videoPip ? 86 : 162 : 42
+        compact: viewer.window.videoPip
     }
 
     Item {
@@ -520,7 +607,7 @@ FocusScope {
 
             MouseArea {
                 width: parent.width
-                height: 72
+                height: viewer.window.videoPip ? 35 : 72
                 onPressed: viewer.window.startSystemMove()
                 onDoubleClicked: windowActions.toggleMaximized()
             }
@@ -528,6 +615,7 @@ FocusScope {
             Text {
                 id: title
                 objectName: "photoTitle"
+                visible: !viewer.window.videoPip
                 y: 15
                 x: 150
                 width: parent.width - 300
@@ -546,8 +634,9 @@ FocusScope {
                 x: title.x
                 width: title.width
                 horizontalAlignment: Text.AlignHCenter
-                visible: viewer.ready
-                text: ("%1 × %2   •   %3%").arg(viewer.natural.width).arg(viewer.natural.height)
+                visible: !viewer.window.videoPip && (viewer.ready || (viewer.player?.videoSize.width ?? 0) > 0)
+                text: viewer.video ? ("%1 × %2").arg(viewer.player?.videoSize.width ?? 0).arg(viewer.player?.videoSize.height ?? 0)
+                      : ("%1 × %2   •   %3%").arg(viewer.natural.width).arg(viewer.natural.height)
                           .arg(Math.round(viewer.pixelScale * Screen.devicePixelRatio * 100))
                 color: "#eeffffff"
                 style: Text.Outline
@@ -559,6 +648,7 @@ FocusScope {
 
             GlassPanel {
                 objectName: "backPanel"
+                visible: !viewer.window.videoPip
                 frost: frost
                 x: 14
                 y: 14
@@ -574,6 +664,7 @@ FocusScope {
 
             WindowActions {
                 id: windowActions
+                visible: !viewer.window.videoPip
                 frost: frost
                 window: viewer.window
                 x: viewer.width - width - 14
@@ -582,6 +673,7 @@ FocusScope {
 
             GlassPanel {
                 objectName: "previousPanel"
+                visible: !viewer.window.videoPip
                 frost: frost
                 x: 14
                 y: Math.round((viewer.height - height) / 2)
@@ -597,6 +689,7 @@ FocusScope {
             }
             GlassPanel {
                 objectName: "nextPanel"
+                visible: !viewer.window.videoPip
                 frost: frost
                 x: viewer.width - width - 14
                 y: Math.round((viewer.height - height) / 2)
@@ -705,48 +798,16 @@ FocusScope {
                 }
             }
 
-            GlassPanel {
-                objectName: "playbackDock"
-                frost: frost
+            VideoTransport {
+                id: transport
+                objectName: "videoTransport"
+                anchors.fill: parent
                 visible: viewer.video
-                x: Math.round((viewer.width - width) / 2)
-                y: dock.y
-                width: Math.min(500, viewer.width - 48)
-                height: 44
-
-                IconButton {
-                    id: playPause
-                    anchors.left: parent.left
-                    anchors.leftMargin: 4
-                    anchors.verticalCenter: parent.verticalCenter
-                    glyph: viewer.player?.paused ? "play" : "pause"
-                    text: viewer.player?.paused ? Theme.tr("Play", "Воспроизвести") : Theme.tr("Pause", "Пауза")
-                    enabled: viewer.player?.playingVideo === true
-                    onClicked: viewer.player.togglePlayback()
-                }
-                AccentSlider {
-                    id: timeline
-                    anchors.left: playPause.right
-                    anchors.right: clock.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    from: 0
-                    to: Math.max(1, viewer.player?.duration ?? 0)
-                    value: viewer.player?.position ?? 0
-                    live: false
-                    enabled: viewer.player?.duration > 0
-                    Accessible.name: Theme.tr("Seek", "Позиция воспроизведения")
-                    onMoved: viewer.player.seek(value)
-                }
-                Text {
-                    id: clock
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: viewer.timeLabel(viewer.player?.position ?? 0) + " / "
-                          + viewer.timeLabel(viewer.player?.duration ?? 0)
-                    color: Theme.text
-                    font.family: Theme.uiFont
-                }
+                player: viewer.player
+                window: viewer.window
+                frost: viewer.editorFrost
+                onActivity: if (viewer.video) viewer.showChrome()
+                onNotice: message => viewer.notify(message)
             }
 
             GlassPanel {
@@ -771,6 +832,7 @@ FocusScope {
             GlassPanel {
                 id: filmstrip
                 objectName: "filmstrip"
+                visible: !viewer.video
                 frost: frost
                 x: Math.round((viewer.width - width) / 2)
                 y: viewer.height - height - 14
@@ -788,7 +850,7 @@ FocusScope {
                     reuseItems: true
                     boundsBehavior: Flickable.StopAtBounds
                     // No thumbnails are requested while the viewer is closed.
-                    model: viewer.visible ? viewer.gallery : null
+                    model: viewer.visible && !viewer.video ? viewer.gallery : null
 
                     highlightRangeMode: ListView.ApplyRange
                     preferredHighlightBegin: (width - 118) / 2
@@ -1054,8 +1116,7 @@ FocusScope {
                 width: 120
                 text: Theme.tr("Try again", "Повторить")
                 selected: true
-                visible: !viewer.video
-                onClicked: viewer.session.retry()
+                onClicked: viewer.video ? viewer.player?.retry() : viewer.session.retry()
             }
             LabelButton {
                 width: 120

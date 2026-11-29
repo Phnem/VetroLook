@@ -23,6 +23,7 @@
 #include "frameview.h"
 #include "videosurface.h"
 #include <QFile>
+#include <QFileInfo>
 #include <QQuickImageProvider>
 #include <QQuickWindow>
 #include <QSignalSpy>
@@ -274,18 +275,105 @@ int checkVideo(QQuickWindow *window)
         qCritical() << "Video presentation did not contain the expected test pattern.";
         return 1;
     }
-    surface->togglePlayback();
+    auto *dock = window->findChild<QQuickItem *>(QStringLiteral("playbackDock"));
+    auto *play = window->findChild<QQuickItem *>(QStringLiteral("videoPlay"));
+    if (!dock || !play || !dock->isVisible()) {
+        qCritical() << "The video transport is not visible.";
+        return 1;
+    }
+    const auto click = [window](QQuickItem *item) {
+        const QPointF p = item->mapToScene(QPointF(item->width() / 2, item->height() / 2));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, p.toPoint());
+    };
+    click(play);
     if (!waitFor([&] { return surface->paused(); })) {
         qCritical() << "The player did not pause.";
         return 1;
     }
     const double target = surface->duration() * .7;
+    auto *timeline = window->findChild<QQuickItem *>(QStringLiteral("videoTimeline"));
+    if (!timeline || !timeline->isVisible() || !timeline->isEnabled()) {
+        qCritical() << "The seek bar is not available.";
+        return 1;
+    }
+    click(timeline);
+    if (!waitFor([&] { return qAbs(surface->position() - surface->duration() / 2) < .25; })) {
+        qCritical() << "The video timeline did not seek.";
+        return 1;
+    }
     surface->seek(target);
     if (!waitFor([&] { return qAbs(surface->position() - target) < .15; })) {
         qCritical() << "The player did not seek to" << target;
         return 1;
     }
-    qInfo() << "Presented, paused and sought test video. D3D11 decode" << surface->hardwareDecoding()
+    surface->setVolume(38);
+    surface->toggleMute();
+    if (surface->property("volume").toDouble() != 38 || !surface->property("muted").toBool()) {
+        qCritical() << "The player did not apply volume and mute.";
+        return 1;
+    }
+    surface->setSpeed(1.25);
+    surface->adjustDelay(false, .1);
+    surface->adjustDelay(true, -.1);
+    if (surface->property("speed").toDouble() != 1.25
+        || qAbs(surface->property("audioDelay").toDouble() - .1) > .01
+        || qAbs(surface->property("subtitleDelay").toDouble() + .1) > .01) {
+        qCritical() << "The player did not apply speed and track delays.";
+        return 1;
+    }
+    surface->stepFrame(1);
+    if (!waitFor([&] { return surface->position() > target + .01; })) {
+        qCritical() << "The paused player did not step one frame.";
+        return 1;
+    }
+    if (QFileInfo::exists(surface->source())) {
+        surface->requestPreview(target / 2);
+        if (!waitFor([&] { return !surface->previewFrame().isNull(); })) {
+            qCritical() << "The local timeline preview was not decoded.";
+            return 1;
+        }
+    }
+    if (surface->source().endsWith(QStringLiteral("transport-fixture.mkv"))) {
+        const auto audio = surface->tracks(false);
+        const auto subtitles = surface->tracks(true);
+        if (audio.size() != 2 || subtitles.size() != 1 || surface->property("chapterCount").toInt() != 2) {
+            qCritical() << "The player did not expose the fixture tracks and chapters.";
+            return 1;
+        }
+        const auto secondAudio = audio.last().toMap().value("id").toLongLong();
+        surface->selectTrack(false, secondAudio);
+        surface->selectTrack(true, subtitles.first().toMap().value("id").toLongLong());
+        if (!waitFor([&] {
+                return surface->tracks(false).last().toMap().value("selected").toBool()
+                        && surface->property("subtitle").toString().contains("Tokyo Glass");
+            })) {
+            qCritical() << "Audio selection or the glass subtitle cue was not delivered.";
+            return 1;
+        }
+        surface->jumpChapter(-1);
+        if (!waitFor([&] { return surface->position() < 1; })) {
+            qCritical() << "The player did not jump to the first chapter.";
+            return 1;
+        }
+    }
+    auto *pip = window->findChild<QQuickItem *>(QStringLiteral("videoPip"));
+    if (!pip || !pip->isVisible()) {
+        qCritical() << "The picture-in-picture control is not available.";
+        return 1;
+    }
+    const auto normalSize = window->size();
+    click(pip);
+    if (!waitFor([&] { return window->property("videoPip").toBool() && window->width() < normalSize.width(); })) {
+        qCritical() << "Picture in picture did not create the compact window.";
+        return 1;
+    }
+    click(pip);
+    if (!waitFor([&] { return !window->property("videoPip").toBool() && window->size() == normalSize; })) {
+        qCritical() << "Picture in picture did not restore the viewer.";
+        return 1;
+    }
+    qInfo() << "Verified video transport, seek, frame-step, volume, speed, delays and available tracks."
+            << "D3D11 decode" << surface->hardwareDecoding()
             << "RTX VSR filter accepted" << surface->superResolutionRequested();
     return 0;
 }
@@ -306,7 +394,7 @@ int main(int argc, char *argv[])
     // Caches and Smart Gallery decisions live in %LOCALAPPDATA%\VetroLook, as in 2.4.1.
     QCoreApplication::setOrganizationName(QString());
     QCoreApplication::setApplicationName(QStringLiteral("VetroLook"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("3.0.4-Beta"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("3.0.5-alpha"));
     QGuiApplication::setApplicationDisplayName(QStringLiteral("Vetro Look"));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
@@ -334,7 +422,7 @@ int main(int argc, char *argv[])
                                         QStringLiteral("Verify a local test-pattern video and exit."));
     parser.addOption(videoSmoke);
 #endif
-    parser.addPositionalArgument(QStringLiteral("path"), QStringLiteral("A photo or a folder to open."));
+    parser.addPositionalArgument(QStringLiteral("path"), QStringLiteral("A photo, video, folder, or HTTP video address to open."));
 #ifdef VETRO_SHELL_WITH_ENGINE
     const QCommandLineOption folder(QStringLiteral("folder"), QStringLiteral("Open a local photo folder."),
                                     QStringLiteral("path"));
@@ -370,7 +458,18 @@ int main(int argc, char *argv[])
     QString target = parser.isSet(folder) ? parser.value(folder) : QString();
     if (target.isEmpty() && !parser.positionalArguments().isEmpty())
         target = parser.positionalArguments().constFirst();
-    if (target.isEmpty() && !parser.isSet(smoke) && !parser.isSet(demoOption)) {
+#ifdef VETRO_QT_HAS_VIDEO
+    QString videoAddress;
+    if (target.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive)
+        || target.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive)) {
+        videoAddress = target;
+        target.clear();
+    }
+    const bool startWithAddress = !videoAddress.isEmpty();
+#else
+    const bool startWithAddress = false;
+#endif
+    if (target.isEmpty() && !startWithAddress && !parser.isSet(smoke) && !parser.isSet(demoOption)) {
         target = vetro::LibraryControl::savedRoot();
         if (target.isEmpty())
             target = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
@@ -477,8 +576,12 @@ int main(int argc, char *argv[])
     if (engineBackend && !engineBackend->initialId().isEmpty())
         session.open(engineBackend->initialId());
 #ifdef VETRO_QT_HAS_VIDEO
+    if (!videoAddress.isEmpty() && !session.openVideoAddress(videoAddress)) {
+        qCritical("The video address is invalid.");
+        return 2;
+    }
     if (parser.isSet(videoSmoke)) {
-        QTimer::singleShot(3500, &app, [window] {
+        QTimer::singleShot(450, &app, [window] {
             QCoreApplication::exit(checkVideo(window));
         });
         return app.exec();

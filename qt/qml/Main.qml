@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Dialogs
 import QtCore
 import VetroLook.Shell
@@ -18,6 +19,11 @@ Window {
     readonly property real cornerRadius: floating && GraphicsInfo.api !== GraphicsInfo.Software ? 26 : 0
     function toggleFullScreen() { windowMotion.toggleFullScreen() }
     function toggleMaximized() { windowMotion.toggleMaximized() }
+    readonly property bool videoPip: windowMotion.pictureInPicture
+    function toggleVideoPip(size) { windowMotion.togglePictureInPicture(size) }
+    function leaveVideoPip() { windowMotion.leavePictureInPicture() }
+    function toggleVideoPin() { windowMotion.togglePictureInPicturePin() }
+    function openVideoAddress() { videoAddress.open() }
     WindowMotion {
         id: windowMotion
         objectName: "windowMotion"
@@ -103,6 +109,71 @@ Window {
     Shortcut {
         sequence: "F11"
         onActivated: window.toggleFullScreen()
+    }
+    Shortcut {
+        sequence: "Ctrl+L"
+        enabled: window.canPlayVideo && !window.videoPip
+        onActivated: window.openVideoAddress()
+    }
+    Popup {
+        id: videoAddress
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(450, window.width - 32)
+        height: addressForm.implicitHeight + 32
+        padding: 16
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        onOpened: address.forceActiveFocus()
+        function submit() {
+            if (window.session.openVideoAddress(address.text))
+                close()
+            else
+                badAddress.visible = true
+        }
+        background: GlassPanel { radius: 22 }
+        contentItem: Column {
+            id: addressForm
+            spacing: 10
+            Text {
+                text: Theme.tr("Open video address", "Открыть адрес видео")
+                color: Theme.text
+                font.family: Theme.uiFont
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
+            }
+            TextField {
+                id: address
+                width: parent.width
+                height: 38
+                leftPadding: 12
+                selectByMouse: true
+                placeholderText: "https://"
+                placeholderTextColor: Theme.dim
+                color: Theme.text
+                font.family: Theme.uiFont
+                Accessible.name: Theme.tr("HTTP or HTTPS address", "Адрес HTTP или HTTPS")
+                onAccepted: videoAddress.submit()
+                onTextEdited: badAddress.visible = false
+                background: Rectangle { color: Theme.field; radius: height / 2 }
+            }
+            Text {
+                id: badAddress
+                visible: false
+                text: Theme.tr("Enter a valid HTTP or HTTPS address.", "Введите действительный адрес HTTP или HTTPS.")
+                color: Theme.text
+                font.family: Theme.uiFont
+            }
+            LabelButton {
+                anchors.right: parent.right
+                text: Theme.tr("Open", "Открыть")
+                selected: true
+                width: 90
+                height: 34
+                onClicked: videoAddress.submit()
+            }
+        }
     }
     Shortcut {
         sequences: [StandardKey.Quit, "Ctrl+W"]

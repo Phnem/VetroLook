@@ -3,6 +3,7 @@
 
 #include <QGuiApplication>
 #include <QScreen>
+#include <algorithm>
 
 namespace vetro {
 
@@ -46,7 +47,7 @@ void WindowMotion::setWindow(QWindow *window)
 
 void WindowMotion::rememberBounds()
 {
-    if (window_ && !running_ && window_->visibility() == QWindow::Windowed)
+    if (window_ && !running_ && !pictureInPicture_ && window_->visibility() == QWindow::Windowed)
         windowedBounds_ = window_->geometry();
 }
 
@@ -54,6 +55,10 @@ void WindowMotion::toggleFullScreen()
 {
     if (!window_ || running_)
         return;
+    if (pictureInPicture_) {
+        leavePictureInPicture();
+        return;
+    }
     if (window_->visibility() == QWindow::FullScreen) {
         transition(beforeFullScreen_);
         return;
@@ -66,10 +71,65 @@ void WindowMotion::toggleMaximized()
 {
     if (!window_ || running_)
         return;
+    if (pictureInPicture_) {
+        leavePictureInPicture();
+        return;
+    }
     if (window_->visibility() == QWindow::FullScreen)
         toggleFullScreen();
     else
         transition(window_->visibility() == QWindow::Maximized ? QWindow::Windowed : QWindow::Maximized);
+}
+
+void WindowMotion::togglePictureInPicture(const QSize &videoSize)
+{
+    if (!window_ || running_ || !window_->screen())
+        return;
+    if (pictureInPicture_) {
+        leavePictureInPicture();
+        return;
+    }
+    rememberBounds();
+    beforePip_ = window_->visibility();
+    beforePipBounds_ = windowedBounds_;
+    beforePipMinimum_ = window_->minimumSize();
+    wasOnTop_ = window_->flags().testFlag(Qt::WindowStaysOnTopHint);
+    pictureInPicture_ = true;
+
+    const auto area = window_->screen()->availableGeometry();
+    QSize size = videoSize.isEmpty() ? QSize(16, 9) : videoSize;
+    size.scale(QSize(std::min(420, area.width()), std::min(360, area.height())), Qt::KeepAspectRatio);
+    size = size.expandedTo(QSize(250, 144));
+    window_->setMinimumSize(QSize(250, 144));
+    window_->setFlag(Qt::WindowStaysOnTopHint, true);
+    window_->showNormal();
+    window_->setGeometry(QRect(area.bottomRight() - QPoint(size.width() + 20, size.height() + 20), size));
+    emit pictureInPictureChanged();
+}
+
+void WindowMotion::leavePictureInPicture()
+{
+    if (!window_ || !pictureInPicture_)
+        return;
+    window_->setFlag(Qt::WindowStaysOnTopHint, wasOnTop_);
+    window_->setMinimumSize(beforePipMinimum_);
+    window_->showNormal();
+    if (beforePipBounds_.isValid())
+        window_->setGeometry(beforePipBounds_);
+    pictureInPicture_ = false;
+    if (beforePip_ == QWindow::Maximized || beforePip_ == QWindow::FullScreen)
+        window_->setVisibility(beforePip_);
+    emit pictureInPictureChanged();
+}
+
+void WindowMotion::togglePictureInPicturePin()
+{
+    if (!window_ || !pictureInPicture_)
+        return;
+    const auto bounds = window_->geometry();
+    window_->setFlag(Qt::WindowStaysOnTopHint, !window_->flags().testFlag(Qt::WindowStaysOnTopHint));
+    window_->showNormal();
+    window_->setGeometry(bounds);
 }
 
 void WindowMotion::transition(QWindow::Visibility target)

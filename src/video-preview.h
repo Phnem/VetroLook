@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 struct Image;
 
@@ -15,6 +16,11 @@ namespace vetro {
 // from its owner thread and attach/render/detach from the graphics thread.
 class VideoPreview {
 public:
+    struct Track {
+        int64_t id = 0;
+        std::string label;
+        bool selected = false;
+    };
     struct State {
         double duration = 0;
         double position = 0;
@@ -24,6 +30,17 @@ public:
         bool d3d11Decode = false;
         bool hdr = false;
         bool loaded = false;
+        bool ended = false;
+        bool muted = false;
+        bool seekable = false;
+        double volume = 100;
+        double speed = 1;
+        double audioDelay = 0;
+        double subtitleDelay = 0;
+        int chapterCount = 0;
+        double loopStart = -1;
+        double loopEnd = -1;
+        std::string subtitle;
         std::string error;
     };
     using Callback = void (*)(void *);
@@ -31,11 +48,22 @@ public:
 
     static std::shared_ptr<VideoPreview> create(const std::filesystem::path &directory, std::string &error);
     static std::shared_ptr<Image> cover(const std::filesystem::path &directory, const std::filesystem::path &path,
-                                        unsigned edge, const std::function<bool()> &cancelled);
+                                        unsigned edge, const std::function<bool()> &cancelled, double timestamp = -1);
     ~VideoPreview();
     bool open(const std::string &utf8Path);
     void setPaused(bool paused);
     void seek(double seconds);
+    void setVolume(double percent);
+    void toggleMute();
+    void setSpeed(double rate);
+    void adjustDelay(bool subtitles, double seconds);
+    void stepFrame(int direction);
+    void jumpChapter(int direction);
+    void toggleLoop();
+    void setZoom(double scale);
+    bool screenshot(const std::string &utf8Path);
+    std::vector<Track> tracks(bool subtitles) const;
+    void selectTrack(bool subtitles, int64_t id);
     State poll();
     bool setSuperResolution(double scale);
 
@@ -51,7 +79,7 @@ public:
 private:
     struct Data;
     static std::shared_ptr<VideoPreview> createPlayer(const std::filesystem::path &directory, std::string &error,
-                                                       bool cover);
+                                                       bool cover, double timestamp = -1);
     explicit VideoPreview(std::unique_ptr<Data>);
     std::unique_ptr<Data> data_;
 };
