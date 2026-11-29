@@ -306,7 +306,7 @@ int main(int argc, char *argv[])
     // Caches and Smart Gallery decisions live in %LOCALAPPDATA%\VetroLook, as in 2.4.1.
     QCoreApplication::setOrganizationName(QString());
     QCoreApplication::setApplicationName(QStringLiteral("VetroLook"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("3.0.1-alpha"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("3.0.2-alpha"));
     QGuiApplication::setApplicationDisplayName(QStringLiteral("Vetro Look"));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
