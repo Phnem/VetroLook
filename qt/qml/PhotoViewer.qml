@@ -312,7 +312,10 @@ FocusScope {
             return
         if (toolMode.length > 0) {
             if (event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace) {
-                editorLoader.item.finishTool(false)
+                if (event.key === Qt.Key_Escape && editorLoader.item.picker.length > 0)
+                    editorLoader.item.picker = ""
+                else
+                    editorLoader.item.finishTool(false)
                 event.accepted = true
             }
             return

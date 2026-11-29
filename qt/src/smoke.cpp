@@ -525,7 +525,49 @@ private:
             check(normalChrome && expanded() && waitFor([&] { return edits->size() == source.transposed(); }),
                   "confirming the preview applies the quarter-turn to the draft");
             edits->undo();
+            const auto openPalette = [&] {
+                click(item("editorColour", viewer_));
+                auto *options = item("editorToolOptions", viewer_);
+                auto *palette = item("editorPalette", viewer_);
+                return options && palette && waitFor([&] { return options->opacity() > .99 && palette->isVisible(); })
+                    ? palette : nullptr;
+            };
+            const auto inkIs = [editor](const QColor &colour) {
+                return editor && editor->property("ink").value<QColor>() == colour;
+            };
+            check(openTool("editorDraw"), "Draw morphs Edit into the top dock");
+            const auto windowCount = QGuiApplication::topLevelWindows().size();
+            auto *palette = openPalette();
+            check(palette && QGuiApplication::topLevelWindows().size() == windowCount,
+                  "the colour palette opens inside the viewer without a dialog window");
+            if (palette) {
+                click(visibleItem(visibleItem, palette, QStringLiteral("editorSwatch-5")));
+                check(inkIs(QColor("#39cf83")), "a colour swatch updates the drawing ink");
+                click(item("editorColourPlane", viewer_));
+                check(!inkIs(QColor("#39cf83")), "the gradient updates the drawing ink");
+                const auto beforeHue = editor->property("ink").value<QColor>();
+                click(item("editorHue", viewer_));
+                check(!inkIs(beforeHue), "the hue slider updates the drawing ink");
+                click(item("editorInkHex", viewer_));
+                key(Qt::Key_A, Qt::ControlModifier);
+                type("1297e6");
+                key(Qt::Key_Return);
+                check(inkIs(QColor("#1297e6")), "the Hex field accepts and applies a custom colour");
+                if (!shots_.isEmpty())
+                    grab("viewer-edit-palette");
+                key(Qt::Key_Escape);
+                check(waitFor([&] { return !palette->isVisible(); })
+                      && editor->property("tool").toString() == QLatin1String("draw"),
+                      "Escape dismisses the colour palette without leaving Draw");
+            }
+            click(cancel);
+            check(expanded(), "cancelling Draw restores the Edit panel");
             check(openTool("editorSelect"), "Select morphs Edit into the top dock");
+            check(openPalette() && inkIs(QColor("#1297e6")), "Select shares the drawing palette and chosen ink");
+            click(item("editorColour", viewer_));
+            auto *toolOptions = item("editorToolOptions", viewer_);
+            check(toolOptions && waitFor([&] { return !toolOptions->isVisible(); }),
+                  "the eyedropper button also closes the palette");
             check(pick("editorShapeChoice", "editorOption-dashed") && editor
                   && editor->property("shape").toInt() == PhotoEdits::DashedRectangle,
                   "the shape menu offers a dashed rectangle");

@@ -339,15 +339,26 @@ Item {
                 TextMetrics { id: choiceMeasure; text: editor.pickedLabel; font.family: Theme.uiFont; font.pixelSize: 12 }
             }
             IconButton {
+                id: colourButton
                 objectName: "editorColour"
                 visible: editor.drawing
                 glyph: "eyedropper"
-                ink: editor.ink
                 text: Theme.tr("Colour", "Цвет")
+                selected: editor.picker === "colour"
                 onClicked: {
-                    editor.picker = ""
-                    colourDialog.selectedColor = editor.ink
-                    colourDialog.open()
+                    if (editor.picker !== "colour")
+                        colourPalette.load(editor.ink)
+                    editor.togglePicker("colour")
+                }
+                Rectangle {
+                    x: parent.width - 13
+                    y: parent.height - 13
+                    width: 8
+                    height: 8
+                    radius: 4
+                    color: editor.ink
+                    border.width: 1
+                    border.color: Theme.text
                 }
             }
             IconButton {
@@ -384,11 +395,14 @@ Item {
         open: editor.open && editor.tool.length > 0 && editor.picker.length > 0
         x: tools.x + tools.width - width
         y: tools.y + tools.height + 8
-        width: editor.picker === "brush" ? 258 : editor.picker === "angle" ? 298 : 328
+        width: editor.picker === "brush" ? 258 : editor.picker === "angle" ? 298
+             : editor.picker === "colour" ? 292 : 328
         height: pickerBody.height + padding * 2
         radius: 20
         padding: 9
-        originX: width - tools.width / 2
+        originX: editor.picker === "colour"
+               ? width - tools.width / 2 + colourButton.x + colourButton.width / 2 - compact.width / 2
+               : width - tools.width / 2
         originY: 0
         onDismissed: editor.picker = ""
 
@@ -398,7 +412,7 @@ Item {
             spacing: 4
             Grid {
                 id: choiceGrid
-                visible: editor.picker !== "brush"
+                visible: editor.picker === "format" || editor.picker === "angle" || editor.picker === "shape"
                 width: parent.width
                 columns: editor.picker === "angle" ? 3 : editor.picker === "shape" ? 2 : 4
                 spacing: 4
@@ -436,6 +450,13 @@ Item {
                 value: editor.thickness
                 Accessible.name: Theme.tr("Stroke size", "Толщина линии")
                 onAdjusted: pixels => editor.thickness = pixels
+            }
+            EditorPalette {
+                id: colourPalette
+                objectName: "editorPalette"
+                visible: editor.picker === "colour"
+                width: parent.width
+                onInkPicked: colour => editor.ink = colour
             }
         }
     }
@@ -482,11 +503,6 @@ Item {
             }
         }
     }
-    ColorDialog {
-        id: colourDialog
-        title: Theme.tr("Stroke colour", "Цвет линии")
-        onAccepted: editor.ink = selectedColor
-    }
     Item {
         id: toolsOnPhoto
         parent: editor.photoLayer
@@ -513,6 +529,8 @@ Item {
             }
             onPressed: mouse => {
                 const r = editor.photo
+                if (editor.picker === "colour")
+                    editor.picker = ""
                 if (editor.tool === "crop") {
                     start = editor.selection
                     pressPoint = normalized(mouse)
