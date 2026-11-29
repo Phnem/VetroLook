@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.0.6 Alpha — 2026-11-29 (pre-release)
+
+- Replaced the video speed buttons with the Vetro Collection audiobook ruler. It covers 0.5× to 3× in 0.05× steps, shows the current speed above the scale, and includes five presets.
+
 ## 3.0.5 Alpha — 2026-11-29 (pre-release)
 
 - Ported the 2.4.1 two-row Tokyo Glass video dock with play and pause, skip controls, volume, separate audio and subtitle track menus, playback speed, full screen and compact picture in picture.

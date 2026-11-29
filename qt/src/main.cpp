@@ -312,7 +312,60 @@ int checkVideo(QQuickWindow *window)
         qCritical() << "The player did not apply volume and mute.";
         return 1;
     }
-    surface->setSpeed(1.25);
+    auto *speedButton = window->findChild<QQuickItem *>(QStringLiteral("videoSettings"));
+    auto *speedOptions = window->findChild<QQuickItem *>(QStringLiteral("videoOptions"));
+    auto *speedRuler = window->findChild<QQuickItem *>(QStringLiteral("videoSpeedRuler"));
+    auto *speedValue = window->findChild<QQuickItem *>(QStringLiteral("videoSpeedValue"));
+    if (!speedButton || !speedOptions || !speedRuler || !speedValue) {
+        qCritical() << "The speed ruler is missing.";
+        return 1;
+    }
+    click(speedButton);
+    if (!waitFor([&] { return speedRuler->isVisible() && speedOptions->property("progress").toDouble() > .998; })) {
+        qCritical() << "The speed ruler did not open.";
+        return 1;
+    }
+    click(speedRuler);
+    speedRuler->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(window, Qt::Key_Home);
+    const auto speedIs = [&](double rate) {
+        return qAbs(surface->property("speed").toDouble() - rate) < .001;
+    };
+    if (!waitFor([&] { return speedIs(.5); })) {
+        qCritical() << "The speed ruler did not reach 0.5x:" << surface->property("speed")
+                    << "ruler focus:" << speedRuler->hasActiveFocus();
+        return 1;
+    }
+    QTest::keyClick(window, Qt::Key_Right);
+    if (!waitFor([&] { return speedIs(.55); })) {
+        qCritical() << "One ruler tick did not increase speed by 0.05x.";
+        return 1;
+    }
+    QTest::keyClick(window, Qt::Key_End);
+    if (!waitFor([&] { return speedIs(3.) && speedValue->property("text").toString() == QString::fromUtf8("3×"); })) {
+        qCritical() << "The ruler and speed readout did not reach 3x.";
+        return 1;
+    }
+    const auto findVisual = [](auto &&find, QQuickItem *parent, const QString &name) -> QQuickItem * {
+        if (parent->objectName() == name)
+            return parent;
+        for (auto *child : parent->childItems()) {
+            if (auto *found = find(find, child, name))
+                return found;
+        }
+        return nullptr;
+    };
+    auto *preset = findVisual(findVisual, speedOptions, QStringLiteral("videoRate-125"));
+    if (!preset || !preset->isVisible()) {
+        qCritical() << "The 1.25x preset is missing.";
+        return 1;
+    }
+    click(preset);
+    if (!waitFor([&] { return speedIs(1.25) && speedRuler->property("value").toInt() == 125; })) {
+        qCritical() << "The preset did not update playback speed and the ruler.";
+        return 1;
+    }
+    click(speedButton);
     surface->adjustDelay(false, .1);
     surface->adjustDelay(true, -.1);
     if (surface->property("speed").toDouble() != 1.25
@@ -372,7 +425,7 @@ int checkVideo(QQuickWindow *window)
         qCritical() << "Picture in picture did not restore the viewer.";
         return 1;
     }
-    qInfo() << "Verified video transport, seek, frame-step, volume, speed, delays and available tracks."
+    qInfo() << "Verified video transport, seek, frame-step, volume, the speed ruler, delays and available tracks."
             << "D3D11 decode" << surface->hardwareDecoding()
             << "RTX VSR filter accepted" << surface->superResolutionRequested();
     return 0;
@@ -394,7 +447,7 @@ int main(int argc, char *argv[])
     // Caches and Smart Gallery decisions live in %LOCALAPPDATA%\VetroLook, as in 2.4.1.
     QCoreApplication::setOrganizationName(QString());
     QCoreApplication::setApplicationName(QStringLiteral("VetroLook"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("3.0.5-alpha"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("3.0.6-alpha"));
     QGuiApplication::setApplicationDisplayName(QStringLiteral("Vetro Look"));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 

@@ -15,6 +15,7 @@ Item {
     readonly property bool interacting: dockHover.hovered || timeline.pressed || panel.length > 0
     readonly property color ink: Theme.light ? "#24211c" : "#fff8ed"
     readonly property real duration: player?.duration ?? 0
+    readonly property int speedPercent: Math.round((player?.speed ?? 1) * 100)
     signal activity()
     signal notice(string message)
 
@@ -24,6 +25,10 @@ Item {
         const minutes = Math.floor((whole % 3600) / 60)
         return (hours ? hours + ":" + String(minutes).padStart(2, "0") : minutes)
              + ":" + String(whole % 60).padStart(2, "0")
+    }
+    function formatSpeed(percent) {
+        const digits = String(percent / 100)
+        return (Theme.russian ? digits.replace(".", ",") : digits) + "×"
     }
     function togglePanel(next) {
         panel = panel === next ? "" : next
@@ -397,7 +402,7 @@ Item {
         objectName: "videoOptions"
         frost: transport.frost
         open: transport.panel.length > 0 && dock.visible && !transport.pip
-        width: transport.panel === "settings" ? 248 : 234
+        width: transport.panel === "settings" ? 328 : 234
         height: panelBody.implicitHeight + 2 * padding
         x: Math.max(12, dock.x + dock.width - width - 20)
         y: dock.y - height - 12
@@ -412,27 +417,78 @@ Item {
             width: parent.width
             spacing: 5
             DockClock {
+                visible: transport.panel !== "settings"
                 x: 8
                 text: transport.panel === "audio" ? Theme.tr("Audio tracks", "Звуковые дорожки")
-                    : transport.panel === "sub" ? Theme.tr("Subtitles", "Субтитры")
-                    : Theme.tr("Playback speed", "Скорость воспроизведения")
+                    : Theme.tr("Subtitles", "Субтитры")
             }
-            Row {
+            Column {
+                id: speedControls
                 width: parent.width
-                spacing: 5
+                spacing: 8
                 visible: transport.panel === "settings"
-                Repeater {
-                    model: [.75, 1, 1.25]
-                    LabelButton {
-                        required property real modelData
-                        objectName: "videoRate-" + modelData
-                        width: (panelBody.width - 10) / 3
-                        height: 32
-                        text: modelData + "×"
-                        selected: Math.abs((transport.player?.speed ?? 1) - modelData) < .01
-                        onClicked: transport.player.setSpeed(modelData)
+                DockClock {
+                    x: 8
+                    text: Theme.tr("Playback speed", "Скорость воспроизведения")
+                    font.pixelSize: 17
+                }
+                Text {
+                    objectName: "videoSpeedValue"
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: transport.formatSpeed(transport.speedPercent)
+                    color: Theme.accent
+                    font.family: Theme.uiFont
+                    font.pixelSize: 44
+                    font.weight: Font.DemiBold
+                }
+                EditRuler {
+                    id: speedRuler
+                    objectName: "videoSpeedRuler"
+                    width: parent.width
+                    height: 64
+                    minimum: 50
+                    maximum: 300
+                    step: 5
+                    majorEvery: 50
+                    majorTickHeight: 28
+                    minorTickHeight: 16
+                    value: transport.speedPercent
+                    Accessible.name: Theme.tr("Playback speed", "Скорость воспроизведения")
+                    onVisibleChanged: if (!visible) stopFlick()
+                    onAdjusted: percent => {
+                        if (visible && transport.panel === "settings")
+                            transport.player?.setSpeed(percent / 100)
                     }
                 }
+                Row {
+                    id: speedPresets
+                    width: parent.width
+                    spacing: 8
+                    Repeater {
+                        model: [80, 100, 125, 150, 200]
+                        LabelButton {
+                            id: ratePreset
+                            required property int modelData
+                            objectName: "videoRate-" + modelData
+                            width: (speedPresets.width - 4 * speedPresets.spacing) / 5
+                            height: 34
+                            text: transport.formatSpeed(modelData)
+                            selected: transport.speedPercent === modelData
+                            onClicked: {
+                                speedRuler.stopFlick()
+                                transport.player?.setSpeed(modelData / 100)
+                            }
+                            background: Rectangle {
+                                radius: height / 2
+                                color: ratePreset.selected ? Theme.accent
+                                     : ratePreset.down || ratePreset.hovered ? Theme.fieldHover : Theme.field
+                                border.width: ratePreset.visualFocus ? 1 : 0
+                                border.color: Theme.text
+                            }
+                        }
+                    }
+                }
+                Item { width: 1; height: 3 }
             }
             LabelButton {
                 visible: transport.panel === "settings"

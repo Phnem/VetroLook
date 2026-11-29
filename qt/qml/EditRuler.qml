@@ -7,6 +7,8 @@ FocusScope {
     required property int value
     property int step: 1
     property int majorEvery: 5
+    property int majorTickHeight: 26
+    property int minorTickHeight: 14
     property real spacing: 14
     readonly property bool moving: track.moving
     readonly property color tickColor: Theme.text
@@ -37,9 +39,19 @@ FocusScope {
         snap.to = destination
         snap.start()
     }
+    function stopFlick() {
+        track?.cancelFlick()
+    }
     onValueChanged: align()
     onTickColorChanged: marks.requestPaint()
     Component.onCompleted: track.contentX = offsetFor(value) / step * spacing
+    Keys.onPressed: event => {
+        if (event.key === Qt.Key_Home || event.key === Qt.Key_End) {
+            stopFlick()
+            adjusted(event.key === Qt.Key_Home ? minimum : maximum)
+            event.accepted = true
+        }
+    }
     Keys.onLeftPressed: setFromOffset((value - minimum - step) / step * spacing)
     Keys.onRightPressed: setFromOffset((value - minimum + step) / step * spacing)
 
@@ -52,6 +64,7 @@ FocusScope {
         boundsBehavior: Flickable.StopAtBounds
         acceptedButtons: Qt.LeftButton
         maximumFlickVelocity: 1500
+        onDragStarted: ruler.forceActiveFocus(Qt.MouseFocusReason)
         onMovementStarted: snap.stop()
         onMovementEnded: ruler.align()
         onContentXChanged: {
@@ -84,7 +97,7 @@ FocusScope {
                 const x = width / 2 + index * ruler.spacing - track.contentX
                 const number = ruler.minimum + index * ruler.step
                 const major = number % ruler.majorEvery === 0
-                const extent = major ? 26 : 14
+                const extent = major ? ruler.majorTickHeight : ruler.minorTickHeight
                 const fade = Math.max(0, Math.min(1, Math.min(x, width - x) / (width * .22)))
                 ctx.globalAlpha = (major ? .62 : .32) * fade
                 ctx.fillRect(Math.round(x) - 1, (height - extent) / 2, 2, extent)
