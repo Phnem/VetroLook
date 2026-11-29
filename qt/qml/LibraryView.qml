@@ -22,7 +22,8 @@ FocusScope {
     property string focusedId: ""
     property bool resetting: false
     property string openMenu: ""   // "", "sort", "filter"
-    property bool sideOpen: false
+    property bool startSideOpen: false
+    property bool sideOpen: startSideOpen
     readonly property bool menuOpen: sideOpen
     property int liveDelegates: 0
     property string liftedPhotoId: ""
@@ -81,7 +82,7 @@ FocusScope {
     Connections {
         target: library.gallery
         function onFavouritesChanged() {
-            if (library.gallery.favouritesOnly && library.viewMode !== 0)
+            if (library.gallery.favouritesOnly && (library.viewMode !== 0 || library.insideFolder))
                 library.setViewMode(0)
         }
     }
@@ -92,7 +93,27 @@ FocusScope {
         morph.enter(card)
     }
     function leaveFolder() {
-        morph.leave()
+        if (morph.phase === "open") {
+            morph.leave()
+        } else {
+            const crumbs = libraryControl.breadcrumbs(gallery.folder)
+            const parent = crumbs.length > 1 ? crumbs[crumbs.length - 2].path : gallery.rootFolder
+            browseFolder(parent)
+        }
+    }
+    function browseFolder(path) {
+        if (path.length === 0)
+            return
+        const relative = libraryControl.relativeFolder(gallery.rootFolder, path)
+        if (relative === ".." || relative.startsWith("../") || relative === path) {
+            libraryControl.browseLibrary(path)
+            return
+        }
+        search.dismiss()
+        gallery.favouritesOnly = false
+        setViewMode(0)
+        gallery.folder = relative === "." || relative.length === 0 ? "" : path
+        grid.positionViewAtBeginning()
     }
     function toggleMenu(name) {
         if (morph.active)
@@ -162,7 +183,7 @@ FocusScope {
             visible: !library.showFolders
             z: 1
             enabled: !morph.active
-            opacity: library.insideFolder ? morph.folderOpacity : 1
+            opacity: library.insideFolder && morph.phase !== "closed" ? morph.folderOpacity : 1
             transform: Scale {
                 origin.x: morph.pivot.x - grid.x
                 origin.y: morph.pivot.y - grid.y
@@ -446,7 +467,7 @@ FocusScope {
         frost: frost
         objectName: "folderChip"
         visible: opacity > 0.01
-        opacity: Math.max(0, Math.min(1, chipSpring.value)) * morph.folderOpacity
+        opacity: Math.max(0, Math.min(1, chipSpring.value)) * (morph.phase === "closed" ? 1 : morph.folderOpacity)
         x: menuButton.x + menuButton.width + 10 - 12 * (1 - chipSpring.value)
         y: menuButton.y
         height: 44
@@ -558,6 +579,14 @@ FocusScope {
             placeholder: library.showFolders ? Theme.tr("Search folders…", "Поиск папок…")
                                              : Theme.tr("Search photos…", "Поиск по фото…")
             onEdited: searchDelay.restart()
+            onDismissed: {
+                searchDelay.stop()
+                library.gallery.filter = ""
+                if (library.showFolders)
+                    folderGrid.forceActiveFocus()
+                else
+                    grid.forceActiveFocus()
+            }
             onAccepted: {
                 searchDelay.stop()
                 library.gallery.filter = text
@@ -997,6 +1026,15 @@ FocusScope {
         anchors.fill: parent
         open: library.sideOpen
         gallery: library.gallery
+        onFolderRequested: path => library.browseFolder(path)
+        onRecentRequested: {
+            search.dismiss()
+            library.gallery.favouritesOnly = false
+            library.setViewMode(0)
+            library.gallery.sortField = GalleryModel.ByDate
+            library.gallery.sortDescending = true
+            library.sideOpen = false
+        }
         onCloseRequested: library.sideOpen = false
     }
 }

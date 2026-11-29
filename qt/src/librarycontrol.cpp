@@ -28,7 +28,16 @@ QString LibraryControl::savedRoot()
 
 void LibraryControl::openLibrary(const QUrl &folder)
 {
-    const QString path = folder.toLocalFile();
+    switchLibrary(folder.toLocalFile(), false);
+}
+
+void LibraryControl::browseLibrary(const QString &path)
+{
+    switchLibrary(path, true);
+}
+
+void LibraryControl::switchLibrary(const QString &path, bool keepSidebar)
+{
     if (path.isEmpty() || !QDir(path).exists())
         return;
     {
@@ -36,8 +45,61 @@ void LibraryControl::openLibrary(const QUrl &folder)
         store.setValue(QStringLiteral("Library/root"), QDir::toNativeSeparators(path));
         store.sync();
     }
-    if (QProcess::startDetached(QCoreApplication::applicationFilePath(), {QDir::toNativeSeparators(path)}))
+    QStringList arguments{QStringLiteral("--folder"), QDir::toNativeSeparators(path)};
+    if (keepSidebar)
+        arguments.append(QStringLiteral("--show-sidebar"));
+    if (QProcess::startDetached(QCoreApplication::applicationFilePath(), arguments))
         QCoreApplication::quit();
+}
+
+QUrl LibraryControl::folderUrl(const QString &path) const
+{
+    return path.isEmpty() ? QUrl() : QUrl::fromLocalFile(path);
+}
+
+QString LibraryControl::relativeFolder(const QString &root, const QString &path) const
+{
+    return root.isEmpty() ? path : QDir(root).relativeFilePath(path);
+}
+
+QVariantList LibraryControl::locations() const
+{
+    const struct Place {
+        QStandardPaths::StandardLocation location;
+        const char *name, *russian, *glyph;
+    } places[] = {
+        {QStandardPaths::PicturesLocation, "Pictures", "Изображения", "image"},
+        {QStandardPaths::DownloadLocation, "Downloads", "Загрузки", "download"},
+        {QStandardPaths::DesktopLocation, "Desktop", "Рабочий стол", "desktop"},
+        {QStandardPaths::DocumentsLocation, "Documents", "Документы", "document"},
+        {QStandardPaths::MoviesLocation, "Videos", "Видео", "play"},
+        {QStandardPaths::MusicLocation, "Music", "Музыка", "music"},
+    };
+    QVariantList rows;
+    for (const auto &place : places) {
+        const auto path = QStandardPaths::writableLocation(place.location);
+        if (!path.isEmpty() && QDir(path).exists())
+            rows.append(QVariantMap{{"path", path}, {"name", QString::fromUtf8(place.name)},
+                                    {"russian", QString::fromUtf8(place.russian)}, {"glyph", QString::fromLatin1(place.glyph)}});
+    }
+    for (const auto &drive : QDir::drives()) {
+        const QString path = drive.absoluteFilePath();
+        rows.append(QVariantMap{{"path", path}, {"name", QDir::toNativeSeparators(path)}, {"glyph", QStringLiteral("drive")}});
+    }
+    return rows;
+}
+
+QVariantList LibraryControl::breadcrumbs(const QString &path) const
+{
+    QVariantList crumbs;
+    for (QDir folder(path); !path.isEmpty();) {
+        const auto full = folder.absolutePath();
+        const auto name = folder.dirName().isEmpty() ? QDir::toNativeSeparators(full) : folder.dirName();
+        crumbs.prepend(QVariantMap{{"path", full}, {"name", name}});
+        if (!folder.cdUp() || folder.absolutePath() == full)
+            break;
+    }
+    return crumbs;
 }
 
 void LibraryControl::openFile(const QUrl &file)

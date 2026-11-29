@@ -327,7 +327,8 @@ int main(int argc, char *argv[])
     const QCommandLineOption captureScript(QStringLiteral("capture-action"),
                                            QStringLiteral("With --capture: sort, filter, search, folders or menu."),
                                            QStringLiteral("action"));
-    parser.addOptions({smoke, shots, light, assets, demoOption, capture, captureScript});
+    const QCommandLineOption showSidebar(QStringLiteral("show-sidebar"), QStringLiteral("Open the library sidebar."));
+    parser.addOptions({smoke, shots, light, assets, demoOption, capture, captureScript, showSidebar});
 #ifdef VETRO_QT_HAS_VIDEO
     const QCommandLineOption videoSmoke(QStringLiteral("video-smoke"),
                                         QStringLiteral("Verify a local test-pattern video and exit."));
@@ -401,8 +402,8 @@ int main(int argc, char *argv[])
     vetro::FolderModel folders(gallery);
     vetro::ViewerSession session(*backend, gallery);
 
-    QQmlApplicationEngine engine;
     vetro::LibraryControl libraryControl;
+    QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("libraryControl"), &libraryControl);
     backend->install(engine);
     engine.setInitialProperties({{QStringLiteral("session"), QVariant::fromValue(&session)},
@@ -415,7 +416,8 @@ int main(int argc, char *argv[])
                                  {QStringLiteral("canPlayVideo"), true},
 #endif
                                  {QStringLiteral("usePreferences"), !parser.isSet(smoke) && !parser.isSet(capture)},
-                                 {QStringLiteral("startLight"), parser.isSet(light)}});
+                                 {QStringLiteral("startLight"), parser.isSet(light)},
+                                 {QStringLiteral("startSideOpen"), parser.isSet(showSidebar)}});
 
     if (parser.isSet(smoke))
         return vetro::runSmoke(engine, *demo, gallery, session, parser.value(shots));

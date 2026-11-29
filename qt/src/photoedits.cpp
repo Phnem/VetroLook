@@ -160,12 +160,39 @@ void PhotoEdits::copyText(const QString &text)
 
 void PhotoEdits::copyPhoto(const QImage &preview, const QString &path, int turns)
 {
-    if (busy_ || preview.isNull())
+    if (preview.isNull())
+        return;
+    copy([preview, path, turns] {
+        auto image = readPhoto(preview, path);
+        return oriented(image.isNull() ? preview : std::move(image), turns);
+    });
+}
+
+void PhotoEdits::copyDraft()
+{
+    if (draft_.isNull())
+        return;
+    copy([preview = preview_, draft = draft_, path = path_, initial = orientation_, edits = edits_] {
+        auto image = readPhoto(preview, path);
+        return image.isNull() ? draft : composite(std::move(image), initial, edits);
+    });
+}
+
+QImage PhotoEdits::composite(QImage image, int turns, const std::vector<Edit> &edits)
+{
+    image = oriented(std::move(image), turns);
+    for (const auto &edit : edits)
+        image = apply(std::move(image), edit);
+    return image;
+}
+
+void PhotoEdits::copy(std::function<QImage()> compose)
+{
+    if (busy_)
         return;
     setBusy(true);
-    worker_.start([this, preview, path, turns] {
-        auto image = readPhoto(preview, path);
-        image = oriented(image.isNull() ? preview : std::move(image), turns);
+    worker_.start([this, compose = std::move(compose)] {
+        auto image = compose();
         QMetaObject::invokeMethod(this, [this, image = std::move(image)] {
             if (!image.isNull())
                 QGuiApplication::clipboard()->setImage(image);
@@ -194,9 +221,7 @@ void PhotoEdits::saveCopy(const QUrl &url)
     }
     setBusy(true);
     worker_.start([this, preview = preview_, path = path_, initial = orientation_, edits = edits_, target, jpeg] {
-        auto image = oriented(readPhoto(preview, path), initial);
-        for (const auto &edit : edits)
-            image = apply(std::move(image), edit);
+        const auto image = composite(readPhoto(preview, path), initial, edits);
         QSaveFile output(target);
         QImageWriter writer(&output, jpeg ? "jpeg" : "png");
         writer.setQuality(95);

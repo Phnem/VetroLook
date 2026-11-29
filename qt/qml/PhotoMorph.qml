@@ -63,8 +63,8 @@ Item {
         if (phase !== "returning")
             return
         const target = library.photoTile(assetId, morph, true)
-        // A zoomed or rotated photo fades from its current position.
-        tile = viewer.zoom === 1 && viewer.turns % 4 === 0 ? target : Qt.rect(0, 0, 0, 0)
+        // A changed composition fades from its current position.
+        tile = viewer.zoom === 1 && viewer.turns % 4 === 0 && !viewer.hasEdits ? target : Qt.rect(0, 0, 0, 0)
         photo = viewer.photoBounds
         animate("closing", 0)
     }

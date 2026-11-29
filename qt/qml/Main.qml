@@ -9,6 +9,7 @@ Window {
     required property GalleryModel gallery
     required property FolderModel folders
     property bool startLight: false
+    property bool startSideOpen: false
     property bool usePreferences: true
     property bool canOpenFiles: false
     property bool canPlayVideo: false
@@ -138,6 +139,7 @@ Window {
             session: window.session
             gallery: window.gallery
             folders: window.folders
+            startSideOpen: window.startSideOpen
             liftedPhotoId: photoMorph.showFrame ? photoMorph.assetId : ""
             onPhotoRequested: id => photoMorph.open(id)
         }

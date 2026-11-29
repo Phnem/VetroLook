@@ -403,6 +403,10 @@ private:
         }
         click(info);
         check(panel && waitFor([&] { return panel->isVisible(); }), "Information opens the photo details");
+        check(panel && panel->width() > 60 && panel->width() < 394,
+              "short photo details determine the information panel width");
+        if (!shots_.isEmpty())
+            grab("viewer-information");
         key(Qt::Key_Escape);
         check(session_.state() == ViewerSession::Ready, "Escape dismisses details and leaves the photo open");
 
@@ -426,9 +430,28 @@ private:
         click(favourite);
         check(!session_.favourite(), "clicking the heart again removes the favourite");
 
-        click(item("editButton", viewer_));
+        auto *edit = item("editButton", viewer_);
+        if (edit && theme) {
+            const bool russian = theme->property("russian").toBool();
+            theme->setProperty("russian", true);
+            check(edit->property("text").toString() == QLatin1String("Edit"), "the edit button is titled Edit in Russian");
+            theme->setProperty("russian", russian);
+        }
+        click(edit);
         auto *edits = viewer_->findChild<PhotoEdits *>("photoEdits");
         if (edits && viewer_->property("editing").toBool()) {
+            auto *tools = item("editorTools", viewer_);
+            auto *filmstrip = item("filmstrip", viewer_);
+            check(tools && filmstrip && waitFor([&] { return tools->isVisible() && filmstrip->isVisible(); })
+                  && tools->width() == 350 && tools->x() > window_->width() / 2,
+                  "Edit opens a right-hand panel and keeps the viewer filmstrip");
+            if (!shots_.isEmpty())
+                grab("viewer-edit");
+            click(item("editorCrop", viewer_));
+            auto *overlay = item("editorCropOverlay", viewer_);
+            check(overlay && waitFor([&] { return overlay->isVisible(); }),
+                  "Crop puts its handles directly over the displayed photo");
+            click(item("editorCrop", viewer_));
             const QSize source = session_.frameSize();
             edits->rotate(1);
             check(edits->size() == source.transposed(), "the real editor rotates the draft");
@@ -446,7 +469,8 @@ private:
             edits->undo();
             check(edits->size() == cropped && edits->image() != annotated, "Undo removes the last annotation");
             key(Qt::Key_Escape);
-            key(Qt::Key_Escape);
+            check(viewer_->property("openPanel").toString().isEmpty() && edits->dirty(),
+                  "closing Edit leaves the applied changes on the current photo");
         } else {
             check(false, "Edit opens the photo editor");
         }
@@ -506,6 +530,18 @@ private:
             return;
         key(Qt::Key_F, Qt::ControlModifier);
         check(waitFor([&] { return input->hasActiveFocus(); }), "Ctrl+F focuses search");
+        auto *pill = item("searchPill", library_);
+        auto *cross = item("closeSearchButton", library_);
+        check(pill && cross && waitFor([&] { return cross->isVisible() && pill->property("expanded").toBool(); }),
+              "the expanded empty search has a close button");
+        if (cross && item("libraryDock", library_)) {
+            QTest::qWait(360);
+            ensureActive();
+            QTest::mouseClick(window_, Qt::LeftButton, Qt::NoModifier, sceneRect(cross).center().toPoint());
+            check(waitFor([&] { return grid_->hasActiveFocus() && !pill->property("expanded").toBool(); }),
+                  "clicking the search cross collapses the empty search and restores focus");
+        }
+        key(Qt::Key_F, Qt::ControlModifier);
         type("00042");
         check(waitFor([this] { return gallery_.count() == 1; }), "typing filters the gallery");
         key(Qt::Key_Down);

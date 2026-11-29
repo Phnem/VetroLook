@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Effects
+import QtQuick.Layouts
 import VetroLook.Shell
 
 // The photo under floating glass. Geometry follows docs/assets/viewer.webp.
@@ -30,7 +31,8 @@ FocusScope {
     property var detailRows: []
     property string notification: ""
     readonly property bool editing: editorLoader.active
-    readonly property FrostBackdrop editorBackdrop: frost
+    readonly property bool hasEdits: editing && edits.dirty
+    readonly property bool operatingTool: editorLoader.item?.operating ?? false
     signal closeRequested()
 
     readonly property bool video: session.videoPath.length > 0
@@ -38,8 +40,9 @@ FocusScope {
     readonly property bool ready: !video && session.state === ViewerSession.Ready
     readonly property bool failed: session.state === ViewerSession.Failed
                                    || (player?.errorText.length ?? 0) > 0
-    readonly property size natural: session.frameSize
-    readonly property bool sideways: turns % 2 !== 0
+    readonly property size natural: editing ? edits.size : session.frameSize
+    readonly property int displayedTurns: editing ? 0 : turns
+    readonly property bool sideways: displayedTurns % 2 !== 0
     readonly property real shownWidth: sideways ? natural.height : natural.width
     readonly property real shownHeight: sideways ? natural.width : natural.height
     readonly property real fitScale: shownWidth > 0 && shownHeight > 0
@@ -124,7 +127,10 @@ FocusScope {
             fit()
     }
     function rotate(step) {
-        turns = (turns + step + 4) % 4
+        if (editing)
+            edits.rotate(step)
+        else
+            turns = (turns + step + 4) % 4
         fit(true)
     }
     function stopSlide() {
@@ -145,8 +151,8 @@ FocusScope {
         stopSlide()
         if (smoothStrip && ready && !hidePhoto) {
             outgoingBounds = photoBounds
-            outgoingTurns = turns
-            outgoing.image = session.frame
+            outgoingTurns = displayedTurns
+            outgoing.image = photoFrame.image
             slideProgress = 0
             waitingForSlide = true
         }
@@ -177,7 +183,7 @@ FocusScope {
             { label: Theme.tr("Format", "Формат"), value: d.type },
             { label: Theme.tr("File size", "Размер файла"), value: d.bytes > 0 ? locale.formattedDataSize(d.bytes) : "" },
             { label: Theme.tr("Modified", "Изменён"), value: d.bytes > 0 ? d.modified.toLocaleString(locale, Locale.ShortFormat) : "" }
-        ]
+        ].filter(row => row.value.length > 0)
         openPanel = "info"
     }
     function notify(message) {
@@ -185,13 +191,21 @@ FocusScope {
         noticeTimer.restart()
     }
     function startEditing() {
-        openPanel = ""
-        edits.begin(session.frame, session.filePath, turns)
-        editorLoader.active = true
-        editorLoader.item.forceActiveFocus()
+        if (openPanel === "edit") {
+            openPanel = ""
+            return
+        }
+        if (!editing) {
+            edits.begin(session.frame, session.filePath, turns)
+            editorLoader.active = true
+        }
+        openPanel = "edit"
+        forceActiveFocus()
     }
     function copyPhoto() {
-        if (ready && !editing)
+        if (ready && hasEdits)
+            edits.copyDraft()
+        else if (ready)
             edits.copyPhoto(session.frame, session.filePath, turns)
     }
     function showChrome() {
@@ -221,6 +235,8 @@ FocusScope {
                     viewer.stopSlide()
                 viewer.viewedId = viewer.session.currentId
                 viewer.openPanel = ""
+                editorLoader.active = false
+                edits.discard()
                 viewer.turns = 0
                 viewer.fit(true)
             }
@@ -240,8 +256,6 @@ FocusScope {
     }
 
     Keys.onPressed: event => {
-        if (editing)
-            return
         if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
             return
         if (event.key === Qt.Key_Space && player) {
@@ -279,8 +293,13 @@ FocusScope {
     }
     Shortcut {
         sequences: [StandardKey.Copy]
-        enabled: viewer.visible && viewer.ready && !viewer.editing
+        enabled: viewer.visible && viewer.ready && !edits.busy
         onActivated: viewer.copyPhoto()
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+S"
+        enabled: viewer.visible && viewer.hasEdits && !edits.busy
+        onActivated: editorLoader.item.save()
     }
 
     HoverHandler {
@@ -357,13 +376,13 @@ FocusScope {
             objectName: "frameView"
             visible: viewer.ready
             opacity: viewer.hidePhoto ? 0 : viewer.sliding ? viewer.slideProgress : 1
-            image: viewer.session.frame
+            image: viewer.editing ? edits.image : viewer.session.frame
             width: viewer.natural.width * viewer.pixelScale
             height: viewer.natural.height * viewer.pixelScale
             x: (viewer.width - width) / 2 + viewer.pan.x
                + (viewer.sliding ? viewer.direction * 36 * (1 - viewer.slideProgress) : 0)
             y: (viewer.height - height) / 2 + viewer.pan.y
-            rotation: viewer.turns * 90
+            rotation: viewer.displayedTurns * 90
             Accessible.role: Accessible.Graphic
             Accessible.name: viewer.session.title
         }
@@ -379,13 +398,15 @@ FocusScope {
     }
 
     MouseArea {
+        parent: content
         anchors.fill: parent
         property point grabbed
         property point from
         cursorShape: viewer.zoom > 1 ? (pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : Qt.ArrowCursor
         onPressed: mouse => {
             viewer.forceActiveFocus()
-            viewer.openPanel = ""
+            if (!viewer.operatingTool)
+                viewer.openPanel = ""
             grabbed = Qt.point(mouse.x, mouse.y)
             from = viewer.panGoal
         }
@@ -418,9 +439,8 @@ FocusScope {
         id: chrome
         objectName: "viewerChrome"
         anchors.fill: parent
-        opacity: viewer.chromeShown && !viewer.editing ? 1 : 0
+        opacity: viewer.chromeShown ? 1 : 0
         visible: opacity > 0
-        enabled: !viewer.editing
         Behavior on opacity { NumberAnimation { duration: 200 } }
 
         MouseArea {
@@ -666,7 +686,8 @@ FocusScope {
                 objectName: "editButton"
                 anchors.fill: parent
                 anchors.margins: 4
-                text: Theme.tr("Edit", "Правка")
+                text: "Edit"
+                selected: viewer.openPanel === "edit"
                 enabled: viewer.ready
                 onClicked: viewer.startEditing()
             }
@@ -776,32 +797,43 @@ FocusScope {
             open: viewer.openPanel === "info"
             x: Math.round((viewer.width - width) / 2)
             y: dock.y - height - 10
-            width: Math.min(394, viewer.width - 28)
-            height: detailsColumn.height + padding * 2
+            width: Math.min(Math.max(detailsGrid.implicitWidth, copyPath.implicitWidth) + padding * 2,
+                            450, viewer.width - 28)
+            height: detailsColumn.implicitHeight + padding * 2
             padding: 14
             onDismissed: viewer.openPanel = ""
             Column {
                 id: detailsColumn
                 width: parent.width
                 spacing: 6
-                Repeater {
-                    model: viewer.detailRows
-                    Text {
-                        required property var modelData
-                        width: parent.width
-                        visible: modelData.value.length > 0
-                        text: modelData.label + "    " + modelData.value
-                        textFormat: Text.PlainText
-                        elide: Text.ElideMiddle
-                        color: Theme.text
-                        font.family: Theme.uiFont
-                        font.pixelSize: 13
+                GridLayout {
+                    id: detailsGrid
+                    width: parent.width
+                    columns: 2
+                    columnSpacing: 14
+                    rowSpacing: 6
+                    Repeater {
+                        model: viewer.detailRows.length * 2
+                        Text {
+                            required property int index
+                            Layout.fillWidth: index % 2 === 1
+                            Layout.minimumWidth: index % 2 === 1 ? 0 : implicitWidth
+                            text: index % 2 === 0 ? viewer.detailRows[index >> 1].label : viewer.detailRows[index >> 1].value
+                            textFormat: Text.PlainText
+                            elide: Text.ElideMiddle
+                            color: index % 2 === 0 ? Theme.dim : Theme.text
+                            font.family: Theme.uiFont
+                            font.pixelSize: 13
+                        }
                     }
                 }
                 LabelButton {
-                    width: 156
+                    id: copyPath
+                    implicitWidth: visible ? copyPathText.advanceWidth + 24 : 0
+                    width: implicitWidth
                     visible: viewer.session.filePath.length > 0
                     text: Theme.tr("Copy file path", "Копировать путь")
+                    TextMetrics { id: copyPathText; text: copyPath.text; font.family: Theme.uiFont; font.pixelSize: 12; font.weight: Font.DemiBold }
                     onClicked: { edits.copyText(viewer.session.filePath); viewer.notify(Theme.tr("Path copied", "Путь скопирован")) }
                 }
             }
@@ -812,15 +844,27 @@ FocusScope {
             open: viewer.openPanel === "more"
             x: dock.x + dock.width - width
             y: dock.y - height - 10
-            width: 192
-            height: 54
+            width: 216
+            height: moreCommands.implicitHeight + padding * 2
             onDismissed: viewer.openPanel = ""
-            LabelButton {
-                anchors.fill: parent
-                text: viewer.window.visibility === Window.FullScreen
-                      ? Theme.tr("Exit full screen", "Выйти из полноэкранного режима")
-                      : Theme.tr("Full screen", "Во весь экран")
-                onClicked: { viewer.openPanel = ""; viewer.window.toggleFullScreen() }
+            Column {
+                id: moreCommands
+                width: parent.width
+                spacing: 4
+                LabelButton {
+                    width: parent.width
+                    visible: viewer.hasEdits
+                    enabled: !edits.busy
+                    text: Theme.tr("Save copy…", "Сохранить копию…")
+                    onClicked: { viewer.openPanel = ""; editorLoader.item.save() }
+                }
+                LabelButton {
+                    width: parent.width
+                    text: viewer.window.visibility === Window.FullScreen
+                          ? Theme.tr("Exit full screen", "Выйти из полноэкранного режима")
+                          : Theme.tr("Full screen", "Во весь экран")
+                    onClicked: { viewer.openPanel = ""; viewer.window.toggleFullScreen() }
+                }
             }
         }
     }
@@ -840,21 +884,24 @@ FocusScope {
         z: 3
         active: false
         sourceComponent: PhotoEditor {
-            frost: viewer.editorBackdrop
-            edits: viewer.editsController
-            onCloseRequested: {
-                editorLoader.active = false
-                viewer.editsController.discard()
-                viewer.forceActiveFocus()
-                viewer.showChrome()
-            }
+            frost: editorFrost
+            edits: editDocument
+            photoLayer: content
+            chrome: viewerChrome
+            photo: viewer.photoBounds
+            dockTop: dock.y
+            open: viewer.openPanel === "edit"
+            onRefitRequested: viewer.fit(true)
+            onZoomRequested: (delta, anchor) => viewer.zoomTo(viewer.zoomGoal * Math.pow(1.2, delta / 120), anchor)
         }
     }
-    readonly property PhotoEdits editsController: edits
+    readonly property PhotoEdits editDocument: edits
+    readonly property Item viewerChrome: chrome
+    readonly property FrostBackdrop editorFrost: frost
     Timer { id: noticeTimer; interval: 2200; onTriggered: viewer.notification = "" }
     GlassPanel {
         anchors.horizontalCenter: parent.horizontalCenter
-        y: viewer.editing ? viewer.height - height - 18 : 58
+        y: 58
         z: 4
         width: notice.implicitWidth + 26
         height: 34

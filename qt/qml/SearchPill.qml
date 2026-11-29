@@ -17,6 +17,7 @@ FocusScope {
     signal edited()
     signal accepted()
     signal leaveDown()
+    signal dismissed()
 
     function focusInput() {
         input.forceActiveFocus()
@@ -24,6 +25,10 @@ FocusScope {
     function clear() {
         input.clear()
         edited()
+    }
+    function dismiss() {
+        input.clear()
+        dismissed()
     }
 
     implicitHeight: 44
@@ -111,11 +116,7 @@ FocusScope {
                 }
             }
             onCursorPositionChanged: caret.touch()
-            Keys.onEscapePressed: {
-                if (text.length > 0)
-                    pill.clear()
-                pill.leaveDown()
-            }
+            Keys.onEscapePressed: pill.dismiss()
             Keys.onDownPressed: pill.leaveDown()
             onAccepted: pill.accepted()
         }
@@ -281,17 +282,15 @@ FocusScope {
 
     IconButton {
         id: clearButton
+        objectName: "closeSearchButton"
         anchors.right: parent.right
         anchors.rightMargin: 4
         anchors.verticalCenter: parent.verticalCenter
         width: 36
         height: 36
-        visible: input.text.length > 0 && pill.width > pill.collapsedWidth + 40
-        text: Theme.tr("Clear search", "Очистить поиск")
+        visible: pill.expanded
+        text: Theme.tr("Close search", "Закрыть поиск")
         glyph: "close"
-        onClicked: {
-            pill.clear()
-            input.forceActiveFocus()
-        }
+        onClicked: pill.dismiss()
     }
 }

@@ -9,6 +9,7 @@
 #include <QUrl>
 #include <QVariantList>
 #include <qqmlintegration.h>
+#include <functional>
 #include <vector>
 
 namespace vetro {
@@ -38,6 +39,7 @@ public:
     Q_INVOKABLE void mark(Tool tool, const QVariantList &points, const QColor &color, qreal width);
     Q_INVOKABLE void undo();
     Q_INVOKABLE void copyPhoto(const QImage &preview, const QString &path, int turns);
+    Q_INVOKABLE void copyDraft();
     Q_INVOKABLE void copyText(const QString &text);
     Q_INVOKABLE void saveCopy(const QUrl &url);
 
@@ -58,6 +60,8 @@ private:
         qreal width = 0;
     };
     static QImage apply(QImage image, const Edit &edit);
+    static QImage composite(QImage image, int turns, const std::vector<Edit> &edits);
+    void copy(std::function<QImage()> compose);
     void add(Edit edit);
     void setBusy(bool busy);
 
