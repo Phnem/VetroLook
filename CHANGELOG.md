@@ -1,6 +1,38 @@
 # Changelog
 
-## 3.0.0-alpha.2 — 2026-11-28 (pre-release)
+## 3.0.4 Beta — 2026-11-29
+
+- Replaced the system stroke-color dialog with an animated Tokyo Glass popover inside Draw and Select.
+- Added quick swatches, a saturation and brightness field, a hue slider, a preview of the current ink and editable Hex input. Both annotation tools share the chosen color.
+- Escape closes the popover while keeping the annotation tool open. A click on the photo dismisses the palette so drawing can continue.
+- Published the beta as a regular GitHub release with Windows x64 and Ubuntu 24.04 x86-64 portable packages and SHA-256 checksums.
+- Reworked the project README around the Qt/C++ migration, measured performance and the work remaining before stable Windows and Linux parity.
+
+## 3.0.3 Alpha — 2026-11-29 (pre-release)
+
+- Made the right-hand Edit panel morph into a compact glass dock for crop, rotate, draw and select. The filmstrip, zoom controls and other viewer controls fade away while a tool is active.
+- Started the crop overlay at the photo edges and added selectable aspect ratios with apply and cancel controls.
+- Added a snapping rotation ruler based on the Vetro Collection player and presets for 90° left, 180° and 90° right. Viewer and editor turns now pull back, rotate and ease into place.
+- Added a 1–20 stroke-size ruler. The shape picker includes an ellipse, solid and dashed rectangles and an arrow. Shift constrains the ellipse or rectangle to a circle or square.
+- Grouped annotations by tool session so Cancel can remove the current marks while keeping earlier edits.
+- Kept the viewer filename white and the dimensions and zoom percentage light over the photo in both themes.
+
+## 3.0.2 Alpha — 2026-11-29 (pre-release)
+
+- Restored the file sidebar with the current path, subfolders, system locations and drives. Added a close button to expanded search.
+- Restored the right-hand Edit panel with crop, rotation, annotation and full-resolution JPEG or PNG export to a copy.
+- Localized the glass tooltips and sized the information popover to its contents. Restored clipboard copy, image information and persistent favorites.
+- Changed the viewer's size toggle to fill the window at the smallest scale that removes the borders. Smoothed manual zoom, photo navigation and filmstrip movement, and skipped the slide animation on rapid navigation.
+- Animated full-screen entry and exit. Kept MPEG transport streams visible while excluding TypeScript source files with the same extension.
+
+## 3.0.1 Alpha — 2026-11-29 (pre-release)
+
+- Animated photos from their gallery tiles into the viewer and back. Restored the current photo's tile after navigating, with a fade for zoomed or rotated photos.
+- Added actual video covers in the gallery, folder previews and viewer filmstrip. A dedicated worker pool extracts and caches frames through libmpv.
+- Adapted stacked folder covers and opening and closing paper transitions from VAP.
+- Restricted cache cleanup to recognized thumbnail files and tightened package archive validation.
+
+## 3.0.0 Alpha 2 — 2026-11-28 (pre-release)
 
 - Restored the live Tokyo Glass material in the library dock, popovers, window controls,
   side menu and viewer. Selected controls retain the saturated orange accent.
@@ -9,11 +41,18 @@
   eligible SDR clips. Linux uses software video output. Video output is SDR in this build.
 - Added Ctrl+O to open a local image or video from the system file dialog.
 - Enabled the same calibrated TinyNeXt Smart Gallery on Linux with ONNX Runtime.
+- Published portable x64 packages for both Windows and Ubuntu 24.04.
+- Fixed watcher-overflow recovery in the legacy Win32 source. Overflow repair is
+  scoped to the affected volume and uses the NTFS journal where possible.
 
-## 3.0.0-alpha — 2026-11-28 (pre-release)
+## 3.0.0 Alpha — 2026-11-28 (pre-release)
 
-The first public build of the Qt Quick rewrite (Windows; Linux builds from source). It replaces the Win32 interface of 2.4 and is not yet feature complete: there is no video playback, so RTX Video Super Resolution is absent too, and there is no installer.
+The first public build of the Qt Quick rewrite shipped as a portable Windows
+package. Linux could be built from source. The initial scope covered still
+photos and the library.
 
+- Replaced the Win32 front end with Qt Quick and QML and extracted a portable C++ media engine. The initial photo pipeline handled JPEG, PNG and GIF.
+- Added a virtualized image grid, asynchronous previews and adjacent-frame prefetching and caching.
 - New library layout: the top keeps only a round menu button and the window controls; one dock at the bottom holds the Photos / Folders switch, a short search pill, and round Sort and Filter buttons.
 - Solid colours across the interface: selected controls are filled with the accent and carry white type instead of a pale tint.
 - Motion ported from Vetro Collection: the Photos / Folders pill uses the settings-switch spring with its mid-travel stretch; the search pill grows across the dock on the island spring and types with the Springy input (letters drop in, deleted ones float away, the caret glides); Sort and Filter menus grow out of their buttons on the menu spring.
