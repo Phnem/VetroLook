@@ -6,7 +6,7 @@
 
 A local photo and video viewer for Windows and Linux, built around your folders.
 
-**Vetro Look 3.0.4 Beta** · [Download](https://github.com/Phnem/VetroLook/releases/tag/v3.0.4-Beta) · [Changelog](CHANGELOG.md)
+**Vetro Look 3.0.7 Beta** · [Download](https://github.com/Phnem/VetroLook/releases/tag/v3.0.7-Beta) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -15,9 +15,9 @@ A local photo and video viewer for Windows and Linux, built around your folders.
 | Platform | Package | Start |
 | --- | --- | --- |
 | Windows x64 | Portable ZIP | Extract the entire archive and run `VetroLook.exe`. |
-| Linux x86-64 | Portable tar.gz for Ubuntu 24.04 | Extract the archive, install the dependencies in its README, and run `./vetrolook`. Install `libmpv2` for video. |
+| Linux x86-64 | Portable tar.gz for Ubuntu 24.04 | Extract the archive, install the dependencies in its README, and run `./vetrolook`. |
 
-Both packages and their SHA-256 checksums are on the [3.0.4 Beta release page](https://github.com/Phnem/VetroLook/releases/tag/v3.0.4-Beta). Choose a library from the sidebar, or press **Ctrl+O** to open an individual photo or video.
+Both packages and their SHA-256 checksums are on the [3.0.7 Beta release page](https://github.com/Phnem/VetroLook/releases/tag/v3.0.7-Beta). Choose a library from the sidebar, or press **Ctrl+O** to open a photo, video or image archive.
 
 **This is a beta of the 3.x rewrite.** The Linux package is available for testing, and a stable Linux release is planned. For the mature Windows feature set and installers, see [Vetro Look 2.4.1](https://github.com/Phnem/VetroLook/releases/tag/v2.4.1).
 
@@ -35,6 +35,24 @@ Both packages and their SHA-256 checksums are on the [3.0.4 Beta release page](h
 <div align="center">
 <img src="docs/assets/screenshots/3.0.4-editor-palette.png" width="900" alt="The Tokyo Glass stroke color palette opened inside the photo editor">
 </div>
+
+## Supported media
+
+| Kind | Formats |
+| --- | --- |
+| Images | JPEG, PNG, BMP, TIFF, animated GIF, static and animated WebP, AVIF, JPEG XL, HEIC/HEIF, SVG, ICO, ICNS, PSD composite, TGA, DDS, OpenEXR and Radiance HDR |
+| Camera RAW | DNG, CR2, CR3, NEF, ARW, RAF, ORF and RW2. The viewer uses embedded JPEG previews when large enough and develops the RAW when needed. |
+| Motion photos | Embedded Motion Photos and matching Apple Live Photo still and MOV pairs |
+| Video containers | MP4, MKV, WebM, MOV, AVI, WMV, FLV, MPG/MPEG, M4V, 3GP, TS, M2TS and VOB |
+| Video codecs | H.264, HEVC including 10-bit, VP9, AV1, MPEG-4, MPEG-2 and ProRes |
+| Audio codecs | AAC, MP3, Opus, Vorbis, FLAC, AC3, EAC3 and DTS |
+| Subtitles | Embedded ASS/SSA, SRT and PGS. External subtitle files beside the video are discovered automatically. |
+| Image archives | ZIP, RAR, 7z, CBZ and CBR. Open an archive with **Ctrl+O** to view its images directly. |
+
+The viewer applies EXIF orientation and converts embedded ICC profiles, including
+sRGB, Display P3 and Adobe RGB, to sRGB for display. Info reads EXIF, IPTC
+and XMP. The video player tone-maps HDR10, HLG and Dolby Vision to SDR.
+Dolby Vision uses Vulkan. The Beta was checked with profiles 5 and 8.1.
 
 ## Speed and resource use
 
@@ -57,8 +75,7 @@ These figures come from Windows 11 on one PC with 12 logical CPU threads. The co
 
 ## Beta scope
 
-- Photos use the portable JPEG, PNG and GIF pipeline. RAW, HEIC, AVIF, WebP, TIFF, PSD and other legacy decoders are still pending in the Qt build.
-- Local video and core transport controls are available. HDR output and parts of the 2.4.1 playback toolset, including streaming, AI subtitles and picture-in-picture, are still pending.
+- Native HDR display output and AI subtitle generation remain pending.
 - Windows installers, Explorer Space preview, file associations, and advanced photo tools such as the histogram and GPS panel are still pending.
 - The Linux archive was built and tested on Ubuntu 24.04 in WSL2. Wider distribution and native hardware coverage are part of the path to the stable Linux release.
 

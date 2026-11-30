@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.0.7 Beta — 2026-11-30
+
+- Added BMP, TIFF, AVIF, JPEG XL, HEIC/HEIF, SVG, ICO, ICNS, PSD composites, TGA, DDS, OpenEXR and Radiance HDR to the Qt gallery and photo viewer.
+- Added GIF and WebP animation, embedded Motion Photo playback, and Apple Live Photo pairs with matching content identifiers.
+- Restored embedded JPEG previews and full RAW development for DNG, CR2, CR3, NEF, ARW, RAF, ORF and RW2.
+- Applied EXIF orientation and embedded ICC profiles. Photo Info now reads EXIF, IPTC and XMP.
+- Opened ZIP, RAR, 7z, CBZ and CBR from the file picker. The viewer reads individual images into memory.
+- Added HDR10, HLG and Dolby Vision tone mapping for SDR playback. Verified representative files for all listed video containers, video and audio codecs, embedded ASS/SSA, SRT and PGS, and external SRT.
+- Added wheel and arrow-key control to the speed, rotation and brush-size rulers while the pointer is over the control.
+
 ## 3.0.6 Alpha — 2026-11-29 (pre-release)
 
 - Replaced the video speed buttons with the Vetro Collection audiobook ruler. It covers 0.5× to 3× in 0.05× steps, shows the current speed above the scale, and includes five presets.
