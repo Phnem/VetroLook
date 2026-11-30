@@ -21,6 +21,7 @@ public:
 
     Q_INVOKABLE void openLibrary(const QUrl &folder);
     Q_INVOKABLE void browseLibrary(const QString &path);
+    Q_INVOKABLE QString mediaFileFilter() const;
     Q_INVOKABLE void openFile(const QUrl &file);
     Q_INVOKABLE QUrl folderUrl(const QString &path) const;
     Q_INVOKABLE QString relativeFolder(const QString &root, const QString &path) const;

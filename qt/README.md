@@ -66,6 +66,35 @@ sh qt/scripts/build.sh run
 Ключи приложения: `--light`, `--assets <число>`, `--smoke`,
 `--screenshots <каталог>` (вместе с `--smoke`).
 
+### Расширенные форматы
+
+Для полной локальной сборки передайте CMake
+`-DVETRO_MEDIA_TOOLS_DIR=<каталог>` и
+`-DVETRO_IMAGE_PLUGINS_DIR=<каталог>`.
+Поместите в первый каталог официальные исполняемые файлы и их лицензии.
+
+| Подкаталог | Что положить |
+| --- | --- |
+| `magick/` | [ImageMagick 7.1.2-36 Q16-HDRI](https://imagemagick.org/script/download.php), `magick.exe` или `magick` из portable-сборки x64 с делегатами HEIF, AVIF, JXL, LibRaw, TIFF и OpenEXR. |
+| `exiftool/` | [ExifTool 13.64](https://exiftool.org/), `exiftool.exe` и `exiftool_files/` на Windows или `exiftool` и `lib/` на Linux. На Linux нужен Perl. |
+| `7z/` | [7-Zip 26.01](https://www.7-zip.org/download.html), `7z.exe` и `7z.dll` на Windows, `7zz` под именем `7z` на Linux. |
+
+Во второй каталог положите плагины WebP и ICNS из
+[Qt Image Formats 6.12.0](https://github.com/qt/qtimageformats/tree/v6.12.0)
+для той же платформы и конфигурации Qt. Цели исходной сборки плагинов
+называются `QWebpPlugin` и `QICNSPlugin`.
+
+Архив открывается через Ctrl+O, а просмотрщик читает отдельные изображения в
+память. Поддерживаются обычные записи без пароля размером до 96 МиБ на файл.
+В открытой фотографии Info показывает поля EXIF, IPTC и XMP. Для файлов
+с внедрённым клипом и пар Apple Live Photo с совпадающим идентификатором
+в окне просмотра появляется кнопка воспроизведения.
+
+`--format-smoke <файлы>` проверяет декодирование, количество открытых
+страниц архива и наличие кадров анимации и метаданных.
+`--full-size` запрашивает декодирование полного исходника. Без него
+проверяются превью.
+
 ### Реальные файлы
 
 Укажите папку через боковое меню или `--folder <каталог>`. Приложение

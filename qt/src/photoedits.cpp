@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "photoedits.h"
+#include "mediaimage.h"
 
 #include <QClipboard>
 #include <QFileInfo>
 #include <QGuiApplication>
-#include <QImageReader>
 #include <QImageWriter>
 #include <QLineF>
 #include <QPainter>
@@ -24,9 +24,7 @@ QImage readPhoto(const QImage &preview, const QString &path)
 {
     if (path.isEmpty())
         return preview;
-    QImageReader reader(path);
-    reader.setAutoTransform(true);
-    return reader.read();
+    return readMediaPicture(path).image;
 }
 
 }  // namespace

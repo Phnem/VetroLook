@@ -4,6 +4,10 @@
 #include <QImage>
 #include <QObject>
 #include <QSize>
+#include <QTemporaryFile>
+#include <QThreadPool>
+#include <atomic>
+#include <memory>
 #include <QVariantMap>
 #include <QUrl>
 #include <qqmlintegration.h>
@@ -27,6 +31,8 @@ class ViewerSession final : public QObject {
     Q_PROPERTY(QUrl thumbnail READ thumbnail NOTIFY selectionChanged)
     Q_PROPERTY(QString videoPath READ videoPath NOTIFY selectionChanged)
     Q_PROPERTY(QString filePath READ filePath NOTIFY selectionChanged)
+    Q_PROPERTY(QUrl animationUrl READ animationUrl NOTIFY selectionChanged)
+    Q_PROPERTY(QString motionPath READ motionPath NOTIFY motionChanged)
     Q_PROPERTY(bool favourite READ favourite NOTIFY favouriteChanged)
     Q_PROPERTY(QImage frame READ frame NOTIFY frameChanged)
     Q_PROPERTY(QSize frameSize READ frameSize NOTIFY frameChanged)
@@ -46,6 +52,11 @@ public:
     QUrl thumbnail() const { return asset_.thumbnail; }
     QString videoPath() const { return asset_.videoPath; }
     QString filePath() const { return asset_.filePath; }
+    QUrl animationUrl() const {
+        return !asset_.filePath.isEmpty() && (asset_.extension == "gif" || asset_.extension == "webp")
+            ? QUrl::fromLocalFile(asset_.filePath) : QUrl{};
+    }
+    QString motionPath() const { return motionPath_; }
     bool favourite() const { return gallery_.isFavourite(currentId_); }
     QImage frame() const { return frame_; }
     QSize frameSize() const { return frame_.size(); }
@@ -58,15 +69,20 @@ public:
     Q_INVOKABLE void close();
     Q_INVOKABLE void toggleFavourite() { gallery_.toggleFavourite(currentId_); }
     Q_INVOKABLE QVariantMap details() const;
+    Q_INVOKABLE void loadMetadata();
 
 signals:
     void stateChanged();
     void selectionChanged();
     void frameChanged();
     void favouriteChanged();
+    void metadataChanged();
+    void motionChanged();
 
 private:
     void request();
+    void resetMediaDetails();
+    void findMotion();
     void cancelPending();
     void setState(State state, const QString &errorText = {});
     void setFrame(const QImage &frame);
@@ -84,6 +100,12 @@ private:
     quint64 lastRequest_ = 0;
     quint64 pending_ = 0;  // 0 means no answer is expected.
     bool networkVideo_ = false;
+    QThreadPool detailWorkers_;
+    std::shared_ptr<std::atomic<bool>> detailsCancelled_ = std::make_shared<std::atomic<bool>>(false);
+    QVariantMap metadata_;
+    bool metadataRequested_ = false;
+    QString motionPath_;
+    std::unique_ptr<QTemporaryFile> motionFile_;
 };
 
 }  // namespace vetro

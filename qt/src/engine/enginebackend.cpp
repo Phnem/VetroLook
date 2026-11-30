@@ -3,13 +3,16 @@
 #include "image-files.h"
 #include "media.h"
 #include "media-file.h"
+#include "mediaimage.h"
 #include "smartclassifier.h"
 #include "thumbcache.h"
 #ifdef VETRO_QT_HAS_VIDEO
 #include "video-preview.h"
 #endif
 
+#include <QColorSpace>
 #include <QCoreApplication>
+#include <QFileInfo>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -24,6 +27,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <stdexcept>
 #include <utility>
@@ -40,6 +44,8 @@ struct ScanEntry {
     std::filesystem::path path;
     qint64 size = 0;
     qint64 modified = 0;
+    QString member;
+    qint64 memberSize = 0;
 };
 
 namespace {
@@ -96,6 +102,15 @@ bool videoFile(const std::filesystem::path &path)
 #endif
 }
 
+QString entryId(const ScanEntry &entry)
+{
+    const QString fileId = idForPath(entry.path);
+    if (entry.member.isEmpty())
+        return fileId;
+    return QString::fromLatin1(QCryptographicHash::hash(fileId.toLatin1() + entry.member.toUtf8(),
+                                                       QCryptographicHash::Sha256).toHex());
+}
+
 bool catalogVideo(const std::filesystem::path &path)
 {
     if (!videoFile(path))
@@ -113,7 +128,8 @@ std::vector<std::filesystem::path> listAssets(const std::filesystem::path &folde
     std::vector<std::filesystem::path> paths;
     for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
         std::error_code entryError;
-        if (it->is_regular_file(entryError) && (PreviewExtension(it->path()) || catalogVideo(it->path())))
+        if (it->is_regular_file(entryError) && (imageSuffixes().contains(toQString(it->path().extension().native()).mid(1).toLower())
+                                             || catalogVideo(it->path())))
             paths.push_back(it->path());
     }
     std::sort(paths.begin(), paths.end());
@@ -134,6 +150,28 @@ bool skipFolder(const std::filesystem::path &folder)
     return skipped.contains(text);
 }
 
+ImageOpenResult decodePicture(const ScanEntry &entry, unsigned edge, const DecodeCancelled &cancelled)
+{
+    const auto path = toQString(entry.path.native());
+    const auto picture = entry.member.isEmpty()
+        ? readMediaPicture(path, edge, cancelled)
+        : readArchivePicture(path, entry.member, entry.memberSize, edge, cancelled);
+    if (cancelled())
+        return {{}, ImageOpenError::Cancelled};
+    if (picture.image.isNull())
+        return {{}, ImageOpenError::DecodeFailed};
+    const auto pixels = picture.image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    auto frame = std::make_shared<Image>();
+    frame->w = unsigned(pixels.width());
+    frame->h = unsigned(pixels.height());
+    frame->sourceW = unsigned(picture.originalSize.width());
+    frame->sourceH = unsigned(picture.originalSize.height());
+    frame->hasAlpha = picture.image.hasAlphaChannel();
+    frame->pixels.resize(size_t(pixels.sizeInBytes()));
+    std::memcpy(frame->pixels.data(), pixels.constBits(), frame->pixels.size());
+    return {std::move(frame), ImageOpenError::None};
+}
+
 QImage toImage(std::shared_ptr<Image> frame)
 {
     if (!frame)
@@ -142,9 +180,13 @@ QImage toImage(std::shared_ptr<Image> frame)
     const auto &image = **retained;
     // The engine supplies premultiplied BGRA. On the supported little-endian
     // targets Qt can upload the same bytes while this shared owner stays alive.
-    return QImage(image.pixels.data(), int(image.w), int(image.h), qsizetype(image.w) * 4,
+    QImage result(image.pixels.data(), int(image.w), int(image.h), qsizetype(image.w) * 4,
                   QImage::Format_ARGB32_Premultiplied,
                   [](void *owner) { delete static_cast<std::shared_ptr<Image> *>(owner); }, retained);
+    result.setColorSpace(QColorSpace::SRgb);
+    result.setText(QStringLiteral("VetroSourceWidth"), QString::number(image.SourceW()));
+    result.setText(QStringLiteral("VetroSourceHeight"), QString::number(image.SourceH()));
+    return result;
 }
 
 QString messageFor(ImageOpenError error)
@@ -180,10 +222,7 @@ int frameBudget()
 // Ids to files, readable from the thumbnail workers while the scan appends.
 class EngineBackend::PathIndex {
 public:
-    struct Entry {
-        std::filesystem::path path;
-        qint64 size = 0, modified = 0;
-    };
+    using Entry = ScanEntry;
     void insert(const QString &id, Entry entry)
     {
         QWriteLocker lock(&lock_);
@@ -205,7 +244,7 @@ private:
 };
 
 struct EngineBackend::Catalog {
-    std::vector<std::filesystem::path> paths;
+    std::vector<ScanEntry> entries;
     std::vector<AssetInfo> assets;
     QHash<QString, int> rows;
 };
@@ -226,27 +265,26 @@ namespace {
 // the engine and written back. Runs on the provider's pool.
 class ThumbnailResponse final : public QQuickImageResponse, public QRunnable {
 public:
-    ThumbnailResponse(std::filesystem::path path, qint64 size, qint64 modified, int edge,
-                      std::filesystem::path videoDirectory)
-        : path_(std::move(path)), videoDirectory_(std::move(videoDirectory)),
-          size_(size), modified_(modified), edge_(edge)
+    ThumbnailResponse(ScanEntry entry, int edge, std::filesystem::path videoDirectory)
+        : entry_(std::move(entry)), videoDirectory_(std::move(videoDirectory)), edge_(edge)
     {
         setAutoDelete(false);
     }
 
     void run() override
     {
-        if (!cancelled_.load() && !path_.empty()) {
-            const ThumbKey key{path_, size_, modified_, edge_, videoDirectory_.empty() ? 0 : 2};
+        if (!cancelled_.load() && !entry_.path.empty()) {
+            const ThumbKey key{entry_.path, entry_.size, entry_.modified, edge_,
+                               videoDirectory_.empty() ? 3 : 2, entry_.member};
             image_ = ThumbCache::instance().load(key);
             if (image_.isNull() && !cancelled_.load()) {
                 const auto cancelled = [this] { return cancelled_.load(); };
                 std::shared_ptr<Image> frame;
                 if (videoDirectory_.empty())
-                    frame = OpenImagePreview(path_, unsigned(edge_), cancelled).frame;
+                    frame = decodePicture(entry_, unsigned(edge_), cancelled).frame;
 #ifdef VETRO_QT_HAS_VIDEO
                 else
-                    frame = VideoPreview::cover(videoDirectory_, path_, unsigned(edge_), cancelled);
+                    frame = VideoPreview::cover(videoDirectory_, entry_.path, unsigned(edge_), cancelled);
 #endif
                 if (frame && !cancelled()) {
                     const bool alpha = frame->hasAlpha;
@@ -271,9 +309,8 @@ public:
     void cancel() override { cancelled_.store(true); }
 
 private:
-    std::filesystem::path path_;
+    ScanEntry entry_;
     std::filesystem::path videoDirectory_;
-    qint64 size_, modified_;
     int edge_;
     QImage image_;
     std::atomic<bool> cancelled_{false};
@@ -306,7 +343,7 @@ public:
         PathIndex::Entry entry;
         paths_->find(video ? id.mid(videoPrefix.size()) : id, entry);
         const int edge = video ? 384 : std::clamp(std::max(requested.width(), requested.height()), 256, 512);
-        auto *response = new ThumbnailResponse(std::move(entry.path), entry.size, entry.modified, edge,
+        auto *response = new ThumbnailResponse(std::move(entry), edge,
                                                video ? videoDirectory_ : std::filesystem::path{});
         (video ? videoPool_ : pool_).start(response);
         return response;
@@ -361,6 +398,29 @@ EngineBackend::EngineBackend(const std::filesystem::path &folderOrFile)
     }
     if (!target.has_filename() && target.has_parent_path() && target != target.root_path())
         target = target.parent_path();
+    pool_.setMaxThreadCount(2);
+    prefetch_.setMaxThreadCount(2);
+    prefetch_.setThreadPriority(QThread::LowPriority);
+    frames_->capacity = frameBudget();
+
+    if (!file.empty() && archiveSuffixes().contains(toQString(file.extension().native()).mid(1).toLower())) {
+        root_ = folderOf(file);
+        const auto archive = entryFor(file);
+        std::vector<ScanEntry> entries;
+        for (const auto &picture : archivePictures(toQString(file.native()))) {
+            auto entry = archive;
+            entry.member = picture.name;
+            entry.memberSize = picture.size;
+            entries.push_back(std::move(entry));
+        }
+        if (entries.empty())
+            throw std::runtime_error("The archive does not contain any readable images.");
+        initialId_ = entryId(entries.front());
+        appendAssets(std::move(entries));
+        pending_->finished = true;
+        return;
+    }
+
     // The folder itself is listed at once, so the first window is never empty.
     const auto first = listAssets(target, error);
     if (error)
@@ -391,13 +451,6 @@ EngineBackend::EngineBackend(const std::filesystem::path &folderOrFile)
             emit smartChanged();
     });
     connect(smart_.get(), &SmartClassifier::statusChanged, this, &MediaBackend::smartChanged);
-
-    // The photo on screen gets its own workers, so a neighbour that is still
-    // decoding never delays it. Two more workers fill the neighbours.
-    pool_.setMaxThreadCount(2);
-    prefetch_.setMaxThreadCount(2);
-    prefetch_.setThreadPriority(QThread::LowPriority);
-    frames_->capacity = frameBudget();
 
     // Subfolders are walked in the background and arrive in batches.
     scanning_ = true;
@@ -499,18 +552,20 @@ void EngineBackend::flushPending()
 void EngineBackend::appendAssets(std::vector<ScanEntry> entries)
 {
     auto &c = *catalog_;
-    c.paths.reserve(c.paths.size() + entries.size());
+    c.entries.reserve(c.entries.size() + entries.size());
     c.assets.reserve(c.assets.size() + entries.size());
     for (auto &entry : entries) {
-        const QString id = idForPath(entry.path);
+        const QString id = entryId(entry);
         if (c.rows.contains(id))
             continue;
         const int row = int(c.assets.size());
         AssetInfo asset;
         asset.id = id;
-        asset.name = toQString(entry.path.filename().native());
-        asset.filePath = toQString(entry.path.native());
-        const bool photo = !videoFile(entry.path);
+        const bool archived = !entry.member.isEmpty();
+        asset.name = archived ? entry.member : toQString(entry.path.filename().native());
+        if (!archived)
+            asset.filePath = toQString(entry.path.native());
+        const bool photo = archived || !videoFile(entry.path);
         if (!photo) {
             asset.videoPath = asset.filePath;
 #ifdef VETRO_QT_HAS_VIDEO
@@ -520,19 +575,20 @@ void EngineBackend::appendAssets(std::vector<ScanEntry> entries)
             asset.thumbnail = QUrl(QStringLiteral("image://vetro-engine/") + id);
         }
         asset.folder = folderOf(entry.path);
-        asset.extension = toQString(entry.path.extension().native()).mid(1).toLower();
+        asset.extension = QFileInfo(asset.name).suffix().toLower();
         if (asset.extension == QLatin1String("jpeg") || asset.extension == QLatin1String("jfif"))
             asset.extension = QStringLiteral("jpg");
-        asset.size = entry.size;
+        asset.size = archived ? entry.memberSize : entry.size;
         asset.modified = entry.modified;
         c.rows.insert(id, row);
         c.assets.push_back(asset);
-        c.paths.push_back(entry.path);
+        c.entries.push_back(entry);
         if (!asset.thumbnail.isEmpty())
-            paths_->insert(id, {entry.path, entry.size, entry.modified});
-        const SmartClass known = photo ? smart_->cached(entry.path, entry.size, entry.modified) : SmartClass::Unknown;
+            paths_->insert(id, entry);
+        const bool classify = photo && !archived && PreviewExtension(entry.path);
+        const SmartClass known = classify ? smart_->cached(entry.path, entry.size, entry.modified) : SmartClass::Unknown;
         classes_.push_back(qint8(known));
-        if (photo && known == SmartClass::Unknown)
+        if (classify && known == SmartClass::Unknown)
             smart_->enqueue(row, entry.path, entry.size, entry.modified);
     }
 }
@@ -620,7 +676,7 @@ void EngineBackend::startLoad(int row, bool urgent)
     slot.loading = token;
     slot.cancelled = std::make_shared<std::atomic<bool>>(false);
     slot.started = std::make_shared<std::atomic<bool>>(false);
-    (urgent ? pool_ : prefetch_).start([this, row, token, path = catalog_->paths[size_t(row)],
+    (urgent ? pool_ : prefetch_).start([this, row, token, entry = catalog_->entries[size_t(row)],
                                         cancelled = slot.cancelled, started = slot.started] {
         started->store(true);
         Result result;
@@ -628,7 +684,7 @@ void EngineBackend::startLoad(int row, bool urgent)
             result.error = ImageOpenError::Cancelled;
         else
             static_cast<ImageOpenResult &>(result) =
-                OpenImagePreview(path, ScreenEdgeFor(1920), [cancelled] { return cancelled->load(); });
+                decodePicture(entry, ScreenEdgeFor(1920), [cancelled] { return cancelled->load(); });
         QMetaObject::invokeMethod(this, [this, row, token, result = std::move(result)] {
             finished(row, token, result);
         }, Qt::QueuedConnection);

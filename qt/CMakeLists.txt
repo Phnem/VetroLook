@@ -10,6 +10,8 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(SESSION_SOURCES
+    src/mediaimage.cpp
+    src/mediaimage.h
     src/session/gallerymodel.cpp
     src/session/gallerymodel.h
     src/session/mediabackend.h
@@ -130,6 +132,24 @@ qt_add_qml_module(VetroLookQtShell
 )
 target_include_directories(VetroLookQtShell PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
+# Optional, pre-staged portable media codecs and Qt image plugins for local
+# builds. The Windows and Linux release bundles use the same directory layout.
+set(VETRO_MEDIA_TOOLS_DIR "" CACHE PATH "Directory with portable media helpers")
+set(VETRO_IMAGE_PLUGINS_DIR "" CACHE PATH "Directory with Qt imageformat plugins")
+if(VETRO_MEDIA_TOOLS_DIR)
+    add_custom_command(TARGET VetroLookQtShell POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${VETRO_MEDIA_TOOLS_DIR}" "$<TARGET_FILE_DIR:VetroLookQtShell>/media-tools"
+        VERBATIM)
+endif()
+if(VETRO_IMAGE_PLUGINS_DIR)
+    add_custom_command(TARGET VetroLookQtShell POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${VETRO_IMAGE_PLUGINS_DIR}" "$<TARGET_FILE_DIR:VetroLookQtShell>/imageformats"
+        VERBATIM)
+endif()
+
+
 qt_add_shaders(VetroLookQtShell shell_shaders
     PREFIX "/shaders"
     FILES shaders/glass.frag shaders/rounded.frag
@@ -139,7 +159,7 @@ include(CTest)
 if(BUILD_TESTING)
     qt_add_executable(tst_session tests/tst_session.cpp ${SESSION_SOURCES})
     set_target_properties(tst_session PROPERTIES WIN32_EXECUTABLE FALSE)
-    target_include_directories(tst_session PRIVATE src/session)
+    target_include_directories(tst_session PRIVATE src src/session)
     target_link_libraries(tst_session PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Test)
     add_test(NAME session-contract COMMAND tst_session)
     set_tests_properties(session-contract PROPERTIES TIMEOUT 60)

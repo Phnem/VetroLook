@@ -9,6 +9,7 @@
 #include "demobackend.h"
 #include "gallerymodel.h"
 #include "librarycontrol.h"
+#include "mediaimage.h"
 #include "resourcepolicy.h"
 #include "smoke.h"
 #include "viewersession.h"
@@ -24,6 +25,10 @@
 #include "videosurface.h"
 #include <QFile>
 #include <QFileInfo>
+#include <QMovie>
+#ifdef VETRO_QT_HAS_VIDEO
+#include "video-preview.h"
+#endif
 #include <QQuickImageProvider>
 #include <QQuickWindow>
 #include <QSignalSpy>
@@ -65,6 +70,50 @@ std::filesystem::path nativePath(const QString &path)
 #else
     return std::filesystem::path(QFile::encodeName(path).toStdString());
 #endif
+}
+
+int checkFormats(const QStringList &files, bool develop)
+{
+    int failures = 0;
+    for (const auto &input : files) {
+        const QFileInfo file(input);
+        const auto type = file.suffix().toLower();
+        const auto path = file.absoluteFilePath();
+        if (vetro::archiveSuffixes().contains(type)) {
+            const auto members = vetro::archivePictures(path);
+            int decoded = 0;
+            for (const auto &member : members)
+                decoded += !vetro::readArchivePicture(path, member.name, member.size, 384, {}).image.isNull();
+            qInfo().noquote() << file.fileName() << "archive" << decoded << "/" << members.size();
+            failures += decoded == 0 || decoded != members.size();
+        } else if (vetro::imageSuffixes().contains(type)) {
+            const auto still = vetro::readMediaPicture(path, develop ? 0 : 384);
+            const auto metadata = vetro::readMediaMetadata(path);
+            const auto motion = vetro::readMotionPicture(path);
+            int frames = 0;
+            if (type == "gif" || type == "webp") {
+                QMovie movie(path);
+                if (movie.jumpToFrame(0))
+                    frames = movie.jumpToNextFrame() ? 2 : 1;
+            }
+            qInfo().noquote() << file.fileName() << "image" << still.originalSize << still.image.size()
+                              << "animation frames decoded" << frames
+                              << "metadata tags" << metadata.size() << "embedded bytes" << motion.embedded.size()
+                              << "motion sidecar" << !motion.sidecar.isEmpty();
+            failures += still.image.isNull();
+        } else {
+#ifdef VETRO_QT_HAS_VIDEO
+            const auto directory = nativePath(QCoreApplication::applicationDirPath());
+            const auto frame = vetro::VideoPreview::cover(directory, nativePath(path), 384, [] { return false; });
+            qInfo().noquote() << file.fileName() << "video cover" << bool(frame);
+            failures += !frame;
+#else
+            qWarning().noquote() << file.fileName() << "video unavailable";
+            ++failures;
+#endif
+        }
+    }
+    return files.isEmpty() || failures ? 1 : 0;
 }
 
 int checkEngineFolder(QQmlApplicationEngine &engine, vetro::GalleryModel &gallery,
@@ -519,9 +568,18 @@ int main(int argc, char *argv[])
     const QCommandLineOption smartReport(QStringLiteral("smart-report"),
                                          QStringLiteral("Wait up to this many seconds for Smart Gallery, print its classes, exit."),
                                          QStringLiteral("seconds"));
-    parser.addOptions({folder, engineSmoke, engineBench, pause, randomWalk, thumbBench, smartReport});
+    const QCommandLineOption formatSmoke(QStringLiteral("format-smoke"),
+                                         QStringLiteral("Probe the supplied image, archive and video files and exit."));
+    const QCommandLineOption fullSize(QStringLiteral("full-size"),
+                                      QStringLiteral("Probe full size image decodes instead of previews."));
+    parser.addOptions({folder, engineSmoke, engineBench, pause, randomWalk, thumbBench, smartReport, formatSmoke, fullSize});
 #endif
     parser.process(app);
+
+#ifdef VETRO_SHELL_WITH_ENGINE
+    if (parser.isSet(formatSmoke))
+        return checkFormats(parser.positionalArguments(), parser.isSet(fullSize));
+#endif
 
     std::unique_ptr<vetro::MediaBackend> backend;
     vetro::DemoBackend *demo = nullptr;

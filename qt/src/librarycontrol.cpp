@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "librarycontrol.h"
+#include "mediaimage.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -100,6 +101,16 @@ QVariantList LibraryControl::breadcrumbs(const QString &path) const
             break;
     }
     return crumbs;
+}
+
+QString LibraryControl::mediaFileFilter() const
+{
+    QStringList types = imageSuffixes() + archiveSuffixes();
+#ifdef VETRO_QT_HAS_VIDEO
+    types += QStringList{"mp4", "mkv", "webm", "mov", "avi", "wmv", "flv", "mpg", "mpeg",
+                         "m4v", "3gp", "ts", "m2ts", "vob", "ogv", "mxf", "mts"};
+#endif
+    return QStringLiteral("(*.") + types.join(QStringLiteral(" *.")) + u')';
 }
 
 void LibraryControl::openFile(const QUrl &file)

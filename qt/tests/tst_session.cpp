@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Contract tests for the shell side of the media seam. The backend here answers
 // only when told to, so the order of decode results is under the test's control.
+#include <QBuffer>
+#include <QColorSpace>
 #include <QSignalSpy>
 #include <QTest>
 #include <thread>
 
 #include "gallerymodel.h"
 #include "mediabackend.h"
+#include "mediaimage.h"
 #include "viewersession.h"
 
 using vetro::AssetInfo;
@@ -54,6 +57,33 @@ public:
 class SessionTest final : public QObject {
     Q_OBJECT
 private slots:
+    void convertsEmbeddedImageProfiles_data()
+    {
+        QTest::addColumn<QColorSpace>("profile");
+        QTest::newRow("sRGB") << QColorSpace(QColorSpace::SRgb);
+        QTest::newRow("Display P3") << QColorSpace(QColorSpace::DisplayP3);
+        QTest::newRow("Adobe RGB") << QColorSpace(QColorSpace::AdobeRgb);
+    }
+
+    void convertsEmbeddedImageProfiles()
+    {
+        QFETCH(QColorSpace, profile);
+        QImage source(48, 32, QImage::Format_RGB32);
+        source.fill(QColor(210, 84, 32));
+        source.setColorSpace(profile);
+        QByteArray data;
+        QBuffer encoded(&data);
+        QVERIFY(encoded.open(QIODevice::WriteOnly));
+        QVERIFY(source.save(&encoded, "PNG"));
+
+        const auto picture = vetro::readMediaPicture(data, "png", 24);
+        QCOMPARE(picture.originalSize, QSize(48, 32));
+        QCOMPARE(picture.image.size(), QSize(24, 16));
+        QCOMPARE(picture.image.colorSpace(), QColorSpace(QColorSpace::SRgb));
+        QCOMPARE(picture.image.pixelColor(0, 0),
+                 source.convertedToColorSpace(QColorSpace::SRgb).pixelColor(0, 0));
+    }
+
     void opensAndDeliversAFrame()
     {
         ManualBackend backend;

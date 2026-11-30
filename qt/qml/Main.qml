@@ -101,9 +101,8 @@ Window {
     FileDialog {
         id: files
         title: Theme.tr("Open media file", "Открыть медиафайл")
-        nameFilters: window.canPlayVideo
-            ? [Theme.tr("Media files", "Медиафайлы") + " (*.jpg *.jpeg *.jfif *.png *.gif *.mp4 *.mov *.mkv *.webm *.avi *.wmv *.m4v *.ogv *.mpeg *.mpg *.ts *.m2ts *.flv *.mxf)"]
-            : [Theme.tr("Images", "Изображения") + " (*.jpg *.jpeg *.jfif *.png *.gif)"]
+        nameFilters: [Theme.tr("Media files", "Медиафайлы") + " " + libraryControl.mediaFileFilter(),
+                      Theme.tr("All files", "Все файлы") + " (*)"]
         onAccepted: libraryControl.openFile(selectedFile)
     }
     Shortcut {

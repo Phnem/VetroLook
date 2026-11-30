@@ -38,7 +38,8 @@ FocusScope {
     readonly property bool rotationInProgress: rotationMotion.running || Math.abs(rotationMotion.angle) > .01
     signal closeRequested()
 
-    readonly property bool video: session.videoPath.length > 0
+    property bool playingMotion: false
+    readonly property bool video: session.videoPath.length > 0 || (playingMotion && session.motionPath.length > 0)
     readonly property var player: videoLoader.item
     readonly property bool ready: !video && session.state === ViewerSession.Ready
     readonly property bool failed: session.state === ViewerSession.Failed
@@ -223,16 +224,27 @@ FocusScope {
             openPanel = ""
             return
         }
+        session.loadMetadata()
+        updateInformation()
+        openPanel = "info"
+    }
+    function updateInformation() {
         const d = session.details()
+        const metadata = d.metadata
         const locale = Qt.locale(Theme.russian ? "ru_RU" : "en_US")
         detailRows = [
             { label: Theme.tr("Name", "Имя"), value: d.name },
             { label: Theme.tr("Dimensions", "Размер изображения"), value: d.size.width + " × " + d.size.height },
             { label: Theme.tr("Format", "Формат"), value: d.type },
             { label: Theme.tr("File size", "Размер файла"), value: d.bytes > 0 ? locale.formattedDataSize(d.bytes) : "" },
-            { label: Theme.tr("Modified", "Изменён"), value: d.bytes > 0 ? d.modified.toLocaleString(locale, Locale.ShortFormat) : "" }
+            { label: Theme.tr("Modified", "Изменён"), value: d.bytes > 0 ? d.modified.toLocaleString(locale, Locale.ShortFormat) : "" },
+            { label: Theme.tr("Camera", "Камера"), value: String(metadata["IFD0:Model"] ?? "") },
+            { label: Theme.tr("Captured", "Снято"), value: String(metadata["ExifIFD:DateTimeOriginal"] ?? "") },
+            { label: Theme.tr("Title", "Заголовок"), value: String(metadata["XMP-dc:Title"] ?? metadata["IPTC:ObjectName"] ?? "") },
+            { label: Theme.tr("Author", "Автор"), value: String(metadata["XMP-dc:Creator"] ?? metadata["IPTC:By-line"] ?? metadata["IFD0:Artist"] ?? "") },
+            { label: Theme.tr("Description", "Описание"), value: String(metadata["XMP-dc:Description"] ?? metadata["IPTC:Caption-Abstract"] ?? "") },
+            { label: Theme.tr("Keywords", "Ключевые слова"), value: String(metadata["XMP-dc:Subject"] ?? metadata["IPTC:Keywords"] ?? "") }
         ].filter(row => row.value.length > 0)
-        openPanel = "info"
     }
     function notify(message) {
         notification = message
@@ -344,6 +356,7 @@ FocusScope {
         function onSelectionChanged() {
             if (viewer.viewedId !== viewer.session.currentId) {
                 transport.panel = ""
+                viewer.playingMotion = false
                 if (viewer.session.currentId.length === 0)
                     viewer.stopSlide()
                 viewer.viewedId = viewer.session.currentId
@@ -359,6 +372,10 @@ FocusScope {
             Qt.callLater(strip.showCurrent)
         }
         function onStateChanged() { viewer.finishNavigation() }
+        function onMetadataChanged() {
+            if (viewer.openPanel === "info")
+                viewer.updateInformation()
+        }
     }
     NumberAnimation {
         id: slideMotion
@@ -372,6 +389,11 @@ FocusScope {
     }
 
     Keys.onPressed: event => {
+        if (playingMotion && event.key === Qt.Key_Escape) {
+            playingMotion = false
+            event.accepted = true
+            return
+        }
         if (video && handleVideoKey(event)) {
             showChrome()
             event.accepted = true
@@ -509,7 +531,7 @@ FocusScope {
             objectName: "frameView"
             visible: viewer.ready
             opacity: viewer.hidePhoto ? 0 : viewer.sliding ? viewer.slideProgress : 1
-            image: viewer.editing ? edits.image : viewer.session.frame
+            image: viewer.editing ? edits.image : animatedPhoto.visible ? emptyFrame.image : viewer.session.frame
             width: viewer.natural.width * viewer.pixelScale
             height: viewer.natural.height * viewer.pixelScale
             x: (viewer.width - width) / 2 + viewer.pan.x
@@ -518,6 +540,16 @@ FocusScope {
             rotation: viewer.visibleAngle
             Accessible.role: Accessible.Graphic
             Accessible.name: viewer.session.title
+            AnimatedImage {
+                id: animatedPhoto
+                objectName: "animatedPhoto"
+                anchors.fill: parent
+                source: viewer.ready && !viewer.editing ? viewer.session.animationUrl : ""
+                sourceSize: viewer.session.frameSize
+                visible: status === AnimatedImage.Ready && frameCount > 1
+                playing: visible && viewer.visible
+                cache: false
+            }
         }
         Loader {
             id: videoLoader
@@ -525,8 +557,13 @@ FocusScope {
             active: viewer.video
             sourceComponent: VideoSurface {
                 objectName: "videoSurface"
-                source: viewer.session.videoPath
-                onPlaybackEnded: viewer.playFollowingVideo()
+                source: viewer.playingMotion ? viewer.session.motionPath : viewer.session.videoPath
+                onPlaybackEnded: {
+                    if (viewer.playingMotion)
+                        viewer.playingMotion = false
+                    else
+                        viewer.playFollowingVideo()
+                }
             }
         }
     }
@@ -701,6 +738,29 @@ FocusScope {
                     glyph: "chevron"
                     enabled: viewer.session.currentRow >= 0 && viewer.session.currentRow < viewer.gallery.count - 1
                     onClicked: viewer.navigate(viewer.session.currentRow + 1, false)
+                }
+            }
+
+            GlassPanel {
+                visible: viewer.window.canPlayVideo && viewer.ready && !viewer.editing
+                         && viewer.session.motionPath.length > 0
+                frost: frost
+                x: viewer.width - width - 14
+                y: 70
+                width: motionLabel.advanceWidth + 28
+                height: 44
+                LabelButton {
+                    id: motionButton
+                    anchors.fill: parent
+                    text: Theme.tr("Play motion photo", "Воспроизвести живое фото")
+                    TextMetrics {
+                        id: motionLabel
+                        text: motionButton.text
+                        font.family: Theme.uiFont
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
+                    onClicked: viewer.playingMotion = true
                 }
             }
 
