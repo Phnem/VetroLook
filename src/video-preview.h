@@ -29,6 +29,7 @@ public:
         bool paused = false;
         bool d3d11Decode = false;
         bool hdr = false;
+        bool mappedToSdr = false;
         bool loaded = false;
         bool ended = false;
         bool muted = false;

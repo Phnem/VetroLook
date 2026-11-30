@@ -55,8 +55,13 @@ sh qt/scripts/build.sh run
 
 `QT_PREFIX=<префикс>` указывает другой Qt 6.12.0.
 
-Для видео нужен установленный `libmpv.so.2` (например, `libmpv2` в Ubuntu).
-В альфе Linux выводит видео программно с буфером до 1280 × 720.
+Для сборки под Linux установите `libmpv-dev`. Пакет Beta содержит
+libmpv 0.37.0 с [патчем для Dolby Vision](patches/mpv-0.37-dolby-linux.patch).
+Примените патч к [исходникам mpv 0.37.0](https://github.com/mpv-player/mpv/tree/v0.37.0)
+и соберите через `meson setup build -Dlibmpv=true -Dcplayer=false -Dmanpage-build=disabled`
+и `ninja -C build`. Для локального запуска укажите каталог с
+`libmpv.so.2` в `LD_LIBRARY_PATH`. Для Dolby Vision нужен Vulkan.
+Qt выводит видео программно с буфером до 1280 × 720.
 Для умной галереи передайте CMake `-DVETRO_ONNXRUNTIME_ROOT=<каталог SDK>`.
 Подходит CPU-пакет [Microsoft.ML.OnnxRuntime 1.22.0](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime/1.22.0).
 Для запуска нужна библиотека из этого пакета под её SONAME

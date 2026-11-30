@@ -117,6 +117,8 @@ struct VideoPreview::Data {
     State state;
     bool thumbnail = false;
     bool glassSubtitles = false;
+    bool softwareOutput = false;
+    bool toneMappingRequested = false;
     std::string subtitleCodec;
 
     ~Data()
@@ -180,6 +182,7 @@ std::shared_ptr<VideoPreview> VideoPreview::createPlayer(const std::filesystem::
         {"vo", "libmpv"}, {"config", "no"}, {"terminal", "no"}, {"osc", "no"},
         {"idle", "yes"}, {"keep-open", "yes"}, {"input-default-bindings", "no"},
         {"input-media-keys", "no"}, {"ytdl", "no"}, {"sub-auto", "fuzzy"}, {"sub-file-paths", "subs"},
+        {"target-prim", "bt.709"}, {"target-trc", "srgb"}, {"tone-mapping", "mobius"},
 #ifdef _WIN32
         {"hwdec", "d3d11va"},
 #else
@@ -223,12 +226,29 @@ std::shared_ptr<Image> VideoPreview::cover(const std::filesystem::path &director
         return {};
 
     auto &d = *player->data_;
-    const auto deadline = std::chrono::steady_clock::now() + 2500ms;
+    auto deadline = std::chrono::steady_clock::now() + 2500ms;
     std::shared_ptr<Image> firstFrame;
+    bool waitedForHdr = false;
     while (!cancelled() && std::chrono::steady_clock::now() < deadline) {
         const auto state = player->poll();
         if (!state.error.empty())
             break;
+        if (state.hdr && d.toneMappingRequested && !state.mappedToSdr) {
+            if (!waitedForHdr) {
+                waitedForHdr = true;
+                deadline = std::chrono::steady_clock::now() + 10000ms;
+                player->seek(timestamp >= 0 ? timestamp : 0.);
+                player->setPaused(false);
+            }
+            // Let the renderer consume frames while the selected filter is
+            // starting, without using an unmapped frame as a cached cover.
+            if (d.api.update(d.renderer) & MPV_RENDER_UPDATE_FRAME) {
+                alignas(64) uint8_t scratch[64 * 4]{};
+                player->renderSoftware(scratch, 4, 4, 64);
+            }
+            std::this_thread::sleep_for(10ms);
+            continue;
+        }
         if (d.api.update(d.renderer) & MPV_RENDER_UPDATE_FRAME) {
             mpv_render_frame_info info{};
             d.api.renderInfo(d.renderer, {MPV_RENDER_PARAM_NEXT_FRAME_INFO, &info});
@@ -247,7 +267,7 @@ std::shared_ptr<Image> VideoPreview::cover(const std::filesystem::path &director
                     frame->tier = TierThumbRes;
                     frame->pixels.resize(size_t(frame->w) * frame->h * 4);
                     if (player->renderSoftware(frame->pixels.data(), int(frame->w), int(frame->h), size_t(frame->w) * 4)
-                        && !(info.flags & MPV_RENDER_FRAME_INFO_REDRAW)) {
+                        && (state.mappedToSdr || !(info.flags & MPV_RENDER_FRAME_INFO_REDRAW))) {
                         for (size_t i = 3; i < frame->pixels.size(); i += 4)
                             frame->pixels[i] = 255;
                         // Some clips open on black. Try once inside the clip
@@ -412,9 +432,34 @@ VideoPreview::State VideoPreview::poll()
     }
 #ifdef _WIN32
     s.d3d11Decode = d.property("hwdec-current") == "d3d11va";
-    const auto gamma = d.property("video-params/gamma");
-    s.hdr = gamma == "pq" || gamma == "hlg";
 #endif
+    const auto gamma = d.property("video-params/gamma");
+    const bool dolby = d.property<int64_t>("current-tracks/video/dolby-vision-profile", MPV_FORMAT_INT64) > 0
+                    || d.property("video-params/colormatrix") == "dolbyvision";
+    s.hdr = dolby || gamma == "pq" || gamma == "hlg";
+    if (s.width > 0 && s.hdr && !d.toneMappingRequested) {
+        // The software render API uses swscale. Convert to linear light, map
+        // highlights and convert to Rec.709 before the SDR texture is populated.
+        if (dolby) {
+            // Profile 5 has no compatible base-layer colours. FFmpeg/libplacebo
+            // consumes the per-frame mapping metadata from the software decoder.
+            const char *hwdec[] = {"set", "hwdec", "no", nullptr};
+            d.api.command(d.player, hwdec);
+            const char *filter[] = {"vf", "add",
+                "@vetro-sdr:lavfi=[libplacebo=colorspace=bt709:color_primaries=bt709:"
+                "color_trc=bt709:range=tv:tonemapping=bt.2390:apply_dolbyvision=1]", nullptr};
+            d.toneMappingRequested = d.api.command(d.player, filter) >= 0;
+        } else if (d.softwareOutput) {
+            const char *filter[] = {"vf", "add",
+                "@vetro-sdr:lavfi=[zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
+                "tonemap=tonemap=mobius:param=0.3:desat=2,zscale=t=bt709:m=bt709:r=limited,format=yuv420p]",
+                nullptr};
+            d.toneMappingRequested = d.api.command(d.player, filter) >= 0;
+        }
+    }
+    s.mappedToSdr = d.toneMappingRequested && d.property("video-out-params/colormatrix") == "bt.709"
+                    && d.property("video-out-params/gamma") == "bt.1886"
+                    && (!dolby || d.property("video-out-params/colorlevels") == "limited");
     return s;
 }
 
@@ -463,7 +508,8 @@ bool VideoPreview::attachSoftware()
 {
     mpv_render_param params[] = {
         {MPV_RENDER_PARAM_API_TYPE, const_cast<char *>(MPV_RENDER_API_TYPE_SW)}, {}};
-    return data_->api.attach(&data_->renderer, data_->player, params) >= 0;
+    data_->softwareOutput = data_->api.attach(&data_->renderer, data_->player, params) >= 0;
+    return data_->softwareOutput;
 }
 
 bool VideoPreview::renderD3D11(void *texture)

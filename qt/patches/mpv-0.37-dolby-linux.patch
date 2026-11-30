@@ -1,0 +1,59 @@
+--- a/demux/stheader.h
++++ b/demux/stheader.h
+@@ -74,6 +74,7 @@
+
+     // Usually a FourCC, exact meaning depends on codec.
+     unsigned int codec_tag;
++    int dolby_vision_profile;
+
+     unsigned char *extradata;   // codec specific per-stream header
+     int extradata_size;
+--- a/demux/demux_lavf.c
++++ b/demux/demux_lavf.c
+@@ -782,6 +782,7 @@
+             const AVDOVIDecoderConfigurationRecord *cfg = (void *) sd;
+             MP_VERBOSE(demuxer, "Found Dolby Vision config record: profile "
+                        "%d level %d\n", cfg->dv_profile, cfg->dv_level);
++            sh->codec->dolby_vision_profile = cfg->dv_profile;
+             av_format_inject_global_side_data(avfc);
+         }
+
+--- a/filters/f_lavfi.c
++++ b/filters/f_lavfi.c
+@@ -1,3 +1,4 @@
++#include <libavutil/hwcontext.h>
+ /*
+  * This file is part of mpv.
+  *
+@@ -569,6 +570,20 @@
+                 }
+             }
+         }
++
++        // Vetro fallback Vulkan device for an explicitly requested libplacebo graph.
++        AVBufferRef *vulkan = NULL;
++        for (int n = 0; n < c->graph->nb_filters; n++) {
++            AVFilterContext *filter = c->graph->filters[n];
++            if (strcmp(filter->filter->name, "libplacebo") || filter->hw_device_ctx)
++                continue;
++            if (!vulkan &&
++                av_hwdevice_ctx_create(&vulkan, AV_HWDEVICE_TYPE_VULKAN, NULL, NULL, 0) < 0)
++                av_hwdevice_ctx_create(&vulkan, AV_HWDEVICE_TYPE_VULKAN, "llvmpipe", NULL, 0);
++            if (vulkan)
++                filter->hw_device_ctx = av_buffer_ref(vulkan);
++        }
++        av_buffer_unref(&vulkan);
+
+         // And here the actual libavfilter initialization happens.
+         if (avfilter_graph_config(c->graph, NULL) < 0) {
+--- a/player/command.c
++++ b/player/command.c
+@@ -2000,6 +2000,8 @@
+                         .unavailable = !decoder_desc[0]},
+         {"codec",       SUB_PROP_STR(p.codec),
+                         .unavailable = !p.codec},
++        {"dolby-vision-profile", SUB_PROP_INT(p.dolby_vision_profile),
++                        .unavailable = !p.dolby_vision_profile},
+         {"demux-w",     SUB_PROP_INT(p.disp_w), .unavailable = !p.disp_w},
+         {"demux-h",     SUB_PROP_INT(p.disp_h), .unavailable = !p.disp_h},
+         {"demux-crop-x",SUB_PROP_INT(p.crop.x0), .unavailable = !has_crop},
