@@ -7,8 +7,8 @@ IDI_ICON1 ICON "../../resources/app.ico"
 IDI_ICON2 ICON "../../resources/app-light.ico"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 3,0,7,0
- PRODUCTVERSION 3,0,7,0
+ FILEVERSION 3,0,8,0
+ PRODUCTVERSION 3,0,8,0
  FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
  FILEFLAGS 0x0L
  FILEOS VOS_NT_WINDOWS32
@@ -21,12 +21,12 @@ BEGIN
   BEGIN
    VALUE "CompanyName", "VetroLook"
    VALUE "FileDescription", "Vetro Look"
-   VALUE "FileVersion", "3.0.7-beta"
+   VALUE "FileVersion", "3.0.8"
    VALUE "InternalName", "VetroLook"
    VALUE "LegalCopyright", "GPL-3.0-or-later"
    VALUE "OriginalFilename", "VetroLook.exe"
    VALUE "ProductName", "Vetro Look"
-   VALUE "ProductVersion", "3.0.7-beta"
+   VALUE "ProductVersion", "3.0.8"
   END
  END
  BLOCK "VarFileInfo"

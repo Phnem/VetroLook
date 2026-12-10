@@ -6,7 +6,7 @@
 
 A local photo and video viewer for Windows and Linux, built around your folders.
 
-**Vetro Look 3.0.7 Beta** · [Download](https://github.com/Phnem/VetroLook/releases/tag/v3.0.7-Beta) · [Changelog](CHANGELOG.md)
+**Vetro Look 3.0.8** · [Download](https://github.com/Phnem/VetroLook/releases/tag/v3.0.8) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -17,9 +17,9 @@ A local photo and video viewer for Windows and Linux, built around your folders.
 | Windows x64 | Portable ZIP | Extract the entire archive and run `VetroLook.exe`. |
 | Linux x86-64 | Portable tar.gz for Ubuntu 24.04 | Extract the archive, install the dependencies in its README, and run `./vetrolook`. |
 
-Both packages and their SHA-256 checksums are on the [3.0.7 Beta release page](https://github.com/Phnem/VetroLook/releases/tag/v3.0.7-Beta). Choose a library from the sidebar, or press **Ctrl+O** to open a photo, video or image archive.
+Both packages and their SHA-256 checksums are on the [3.0.8 release page](https://github.com/Phnem/VetroLook/releases/tag/v3.0.8). Choose a library from the sidebar, or press **Ctrl+O** to open a photo, video or image archive.
 
-**This is a beta of the 3.x rewrite.** The Linux package is available for testing, and a stable Linux release is planned. For the mature Windows feature set and installers, see [Vetro Look 2.4.1](https://github.com/Phnem/VetroLook/releases/tag/v2.4.1).
+This is the first stable release of the Qt-based 3.x series. Windows and Linux are distributed as portable packages. The legacy Win32 installer is available in [Vetro Look 2.4.1](https://github.com/Phnem/VetroLook/releases/tag/v2.4.1).
 
 ## What changed since 2.4.1
 
@@ -29,7 +29,7 @@ Both packages and their SHA-256 checksums are on the [3.0.7 Beta release page](h
 | Library | Background scanning starts from the folder you choose. The Photos and Folders views share a bottom dock with search, sorting and filters. The sidebar gives access to the current path, subfolders, system folders and drives. |
 | Navigation | Photo tiles animate into the viewer. Folder covers fan out into their photos. Zoom, filmstrip navigation and full-screen transitions animate, with rapid stepping skipping the slide transition. |
 | Editing | Crop, rotate, draw and mark up photos in place, then export a full-resolution copy. Each tool moves into a compact glass dock. Draw and Select share an in-view color palette with swatches, a color field, hue and Hex input. |
-| Video | Local video plays beneath the same Tokyo Glass controls, with seeking and cached covers in the gallery, folder previews and filmstrip. Windows uses a shared Direct3D 11 target and can request RTX Video Super Resolution for eligible SDR clips on NVIDIA RTX hardware. The Linux beta uses an SDR software buffer. |
+| Video | Local video plays beneath the same Tokyo Glass controls, with seeking and cached covers in the gallery, folder previews and filmstrip. Windows uses a shared Direct3D 11 target and can request RTX Video Super Resolution for eligible SDR clips on NVIDIA RTX hardware. The Linux build uses an SDR software buffer. |
 | Smart Gallery | The local TinyNeXt classifier runs in a background worker and reuses cached decisions. Windows uses Windows ML, and Linux uses the CPU ONNX Runtime. Smart Search can match paths, file types, dates and media classes. [Model card](models/MODEL_CARD.md) |
 
 <div align="center">
@@ -64,7 +64,7 @@ also works. Press **Enter** or select **Open in Vetro Look** to open the full vi
 The viewer applies EXIF orientation and converts embedded ICC profiles, including
 sRGB, Display P3 and Adobe RGB, to sRGB for display. Info reads EXIF, IPTC
 and XMP. The video player tone-maps HDR10, HLG and Dolby Vision to SDR.
-Dolby Vision uses Vulkan. The Beta was checked with profiles 5 and 8.1.
+Dolby Vision uses Vulkan. Dolby Vision playback was tested with profiles 5 and 8.1.
 
 ## Speed and resource use
 
@@ -85,11 +85,11 @@ These figures come from Windows 11 on one PC with 12 logical CPU threads. The co
 | Photo navigation, key press to frame swap | About 7 ms at the median after frame caching |
 | Windows idle and minimized | CPU rounded to 0.00 cores in both samples. The working set fell from about 147 MB during initial loading to 1 MB minimized, while private memory stayed around 174 MB. |
 
-## Beta scope
+## Platform notes
 
-- Native HDR display output and AI subtitle generation remain pending.
-- Windows installers, file associations, and advanced photo tools such as the histogram and GPS panel are still pending.
-- The Linux archive was built and tested on Ubuntu 24.04 in WSL2. Wider distribution and native hardware coverage are part of the path to the stable Linux release.
+- HDR playback uses SDR tone mapping.
+- Windows Explorer Quick Look runs through the tray listener. Linux supports the command-line preview.
+- The Linux archive was built and verified on Ubuntu 24.04 in WSL2. See the package README for runtime dependencies.
 
 ## Build from source
 

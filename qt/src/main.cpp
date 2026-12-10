@@ -521,12 +521,13 @@ int main(int argc, char *argv[])
     // Caches and Smart Gallery decisions live in %LOCALAPPDATA%\VetroLook, as in 2.4.1.
     QCoreApplication::setOrganizationName(QString());
     QCoreApplication::setApplicationName(QStringLiteral("VetroLook"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("3.0.7-beta"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("3.0.8"));
     QGuiApplication::setApplicationDisplayName(QStringLiteral("Vetro Look"));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
     QCommandLineParser parser;
     parser.addHelpOption();
+    parser.addVersionOption();
     const QCommandLineOption smoke(QStringLiteral("smoke"), QStringLiteral("Run the smoke test and exit."));
     const QCommandLineOption shots(QStringLiteral("screenshots"),
                                    QStringLiteral("With --smoke, save screenshots here."),

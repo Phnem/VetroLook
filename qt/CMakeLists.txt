@@ -1,7 +1,7 @@
 # Configure this directory directly for the Qt Quick shell. A complete
 # integration checkout also offers a backend for real photos.
 cmake_minimum_required(VERSION 3.25)
-project(VetroLookQtShell VERSION 3.0.7 LANGUAGES CXX)
+project(VetroLookQtShell VERSION 3.0.8 LANGUAGES CXX)
 
 find_package(Qt6 6.12.0 EXACT REQUIRED
     COMPONENTS Core Gui Qml Quick QuickControls2 ShaderTools Test)

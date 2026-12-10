@@ -55,7 +55,7 @@ sh qt/scripts/build.sh run
 
 `QT_PREFIX=<префикс>` указывает другой Qt 6.12.0.
 
-Для сборки под Linux установите `libmpv-dev`. Пакет Beta содержит
+Для сборки под Linux установите `libmpv-dev`. Переносимый пакет содержит
 libmpv 0.37.0 с [патчем для Dolby Vision](patches/mpv-0.37-dolby-linux.patch).
 Примените патч к [исходникам mpv 0.37.0](https://github.com/mpv-player/mpv/tree/v0.37.0)
 и соберите через `meson setup build -Dlibmpv=true -Dcplayer=false -Dmanpage-build=disabled`

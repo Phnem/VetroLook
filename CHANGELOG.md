@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.0.8 — 2026-12-10
+
+- Released the Qt-based viewer as a stable version for Windows x64 and Ubuntu 24.04 x86-64.
+- Restored Quick Look in Windows File Explorer. Press Space to preview a selected image, video, or image archive. The preview follows the Explorer selection and closes with Space or Escape.
+- Restored the `--quicklook` and `--preview` command-line options on Windows and Linux. Open a file in the full viewer from the preview window.
+- Added a Quick Look command in the sidebar settings and optional launch at Windows sign-in through the tray menu.
+
 ## 3.0.7 Beta — 2026-11-30
 
 - Added BMP, TIFF, AVIF, JPEG XL, HEIC/HEIF, SVG, ICO, ICNS, PSD composites, TGA, DDS, OpenEXR and Radiance HDR to the Qt gallery and photo viewer.
