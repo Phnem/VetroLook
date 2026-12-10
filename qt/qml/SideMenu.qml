@@ -254,6 +254,13 @@ Item {
                         currentIndex: Theme.russian ? 1 : 0
                         onActivated: index => Theme.russian = index === 1
                     }
+                    FolderRow {
+                        objectName: "startQuickLook"
+                        visible: libraryControl.quickLookAvailable()
+                        glyph: "image"
+                        text: Theme.tr("Start Explorer Quick Look", "Запустить быстрый просмотр в Проводнике")
+                        onClicked: libraryControl.startQuickLook()
+                    }
                     Text {
                         width: parent.width
                         horizontalAlignment: Text.AlignHCenter

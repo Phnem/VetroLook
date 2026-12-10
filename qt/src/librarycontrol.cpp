@@ -27,6 +27,21 @@ QString LibraryControl::savedRoot()
     return !root.isEmpty() && QDir(root).exists() ? root : QString();
 }
 
+bool LibraryControl::quickLookAvailable() const
+{
+#if defined(Q_OS_WIN) && defined(VETRO_SHELL_WITH_ENGINE)
+    return true;
+#else
+    return false;
+#endif
+}
+
+void LibraryControl::startQuickLook() const
+{
+    if (quickLookAvailable())
+        QProcess::startDetached(QCoreApplication::applicationFilePath(), {QStringLiteral("--quicklook-listen")});
+}
+
 void LibraryControl::openLibrary(const QUrl &folder)
 {
     switchLibrary(folder.toLocalFile(), false);

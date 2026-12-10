@@ -1,6 +1,6 @@
 // Explorer Shell selection flow adapted from QuickLook, copyright 2017-2026
 // QL-Win Contributors, GPL-3.0-or-later. Uses active shell view and CF_HDROP.
-#include "image.h"
+#include "explorer.h"
 #include <wrl/client.h>
 #include <shlobj.h>
 #include <shellapi.h>
@@ -20,17 +20,18 @@ bool ExplorerCanPreview(HWND window){
  if(wcscmp(name,L"CabinetWClass")&&wcscmp(name,L"ExploreWClass"))return false;
  GUITHREADINFO gi{sizeof(gi)};if(!GetGUIThreadInfo(GetWindowThreadProcessId(window,nullptr),&gi))return false;
  ShellTrace(L"focus",gi.hwndFocus);ShellTrace(L"caret",gi.hwndCaret);
- if(gi.flags&GUI_CARETBLINKING)return false;
+ if(gi.hwndCaret||(gi.flags&GUI_CARETBLINKING))return false;
  // Explorer can retain focus on its top-level host while the active tab owns
  // the selection (notably with the Windows 11 XAML host).
  if(gi.hwndFocus==window)return true;
  // Only intercept in the file list; do not consume spaces in search, rename or address fields.
+ bool fileView=false;
  for(HWND focus=gi.hwndFocus;focus&&focus!=window;focus=GetParent(focus)){
   GetClassNameW(focus,name,100);
-  if(wcsstr(name,L"Edit")||wcsstr(name,L"RichEdit"))return false;
-  if(!wcscmp(name,L"DirectUIHWND")||!wcscmp(name,L"SysListView32"))return true;
+  if(wcsstr(name,L"Edit")||wcsstr(name,L"Search")||wcsstr(name,L"Address"))return false;
+  if(!wcscmp(name,L"DirectUIHWND")||!wcscmp(name,L"SysListView32"))fileView=true;
  }
- return false;
+ return fileView;
 }
 std::wstring ExplorerSelection(HWND window){
  ShellTrace(L"selection-request",window);
@@ -56,7 +57,7 @@ std::wstring ExplorerSelection(HWND window){
    if(SUCCEEDED(folder->Items(SVGIO_SELECTION,IID_PPV_ARGS(&items)))){
     ComPtr<IShellItem> item;PWSTR name=nullptr;
     if(SUCCEEDED(items->GetItemAt(0,&item))&&SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&name))){
-     std::wstring result(name);CoTaskMemFree(name);ShellTrace(Supported(result)?L"supported-selection":L"unsupported-selection",viewWindow);return result;
+     std::wstring result(name);CoTaskMemFree(name);ShellTrace(L"file-selection",viewWindow);return result;
     }
    }
   }

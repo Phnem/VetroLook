@@ -92,13 +92,16 @@ if(VETRO_SHELL_WITH_ENGINE)
         endif()
     endif()
     target_sources(VetroLookQtShell PRIVATE
+        src/quicklook.cpp src/quicklook.h
         src/engine/enginebackend.cpp src/engine/enginebackend.h
         src/engine/thumbcache.cpp src/engine/thumbcache.h
         src/engine/smartclassifier.cpp src/engine/smartclassifier.h
         src/engine/smartmodel.h)
     if(WIN32)
         # Smart Gallery runs the 2.4.1 TinyNeXt model through Windows ML.
-        target_sources(VetroLookQtShell PRIVATE src/engine/smartmodel-win.cpp)
+        target_sources(VetroLookQtShell PRIVATE src/engine/smartmodel-win.cpp
+            src/quicklook-win.cpp ../src/explorer.cpp ../src/explorer.h)
+        target_link_libraries(VetroLookQtShell PRIVATE shell32 ole32 oleaut32 uuid user32)
         set_source_files_properties(src/engine/smartmodel-win.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
         target_link_libraries(VetroLookQtShell PRIVATE windowsapp)
         target_compile_definitions(VetroLookQtShell PRIVATE NOMINMAX)
@@ -113,7 +116,7 @@ endif()
 
 set(QML_FILES
     DockButton EditorPalette EditRuler FolderCard FolderMorph FolderPaper FrostBackdrop GlassHint GlassPanel Icon IconButton LabelButton LibraryView Main
-    PhotoEditor PhotoMorph PhotoRotation PhotoViewer Popover ResizeHandles RoundedImage SearchPill SegmentedSlider SideMenu
+    PhotoEditor PhotoMorph PhotoRotation PhotoViewer Popover QuickLook ResizeHandles RoundedImage SearchPill SegmentedSlider SideMenu
     Spring Theme VideoCaptions VideoTransport VSwitch WindowActions)
 list(TRANSFORM QML_FILES PREPEND qml/)
 list(TRANSFORM QML_FILES APPEND .qml)

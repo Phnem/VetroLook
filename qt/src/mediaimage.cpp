@@ -103,10 +103,10 @@ const QStringList &archiveSuffixes()
 
 constexpr qint64 maximumMemberBytes = 96 * 1024 * 1024;
 
-QList<ArchivePicture> archivePictures(const QString &archive)
+QList<ArchivePicture> archivePictures(const QString &archive, const DecodeCancelled &cancel)
 {
     const auto listing = QString::fromUtf8(runMediaTool("7z", {"l", "-slt", "-sccUTF-8",
-        "-p", "--", QFileInfo(archive).absoluteFilePath()}, 16 * 1024 * 1024));
+        "-p", "--", QFileInfo(archive).absoluteFilePath()}, 16 * 1024 * 1024, cancel));
     const auto lines = listing.split('\n');
     const auto header = std::find_if(lines.cbegin(), lines.cend(),
                                     [](const QString &line) { return line.trimmed() == "----------"; });

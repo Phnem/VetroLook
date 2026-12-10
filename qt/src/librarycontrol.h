@@ -19,6 +19,8 @@ public:
     // The remembered library folder, or empty when none was chosen yet.
     static QString savedRoot();
 
+    Q_INVOKABLE bool quickLookAvailable() const;
+    Q_INVOKABLE void startQuickLook() const;
     Q_INVOKABLE void openLibrary(const QUrl &folder);
     Q_INVOKABLE void browseLibrary(const QString &path);
     Q_INVOKABLE QString mediaFileFilter() const;

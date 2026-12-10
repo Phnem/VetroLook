@@ -22,5 +22,3 @@ std::shared_ptr<Image> DecodePsdScreen(const uint8_t* bytes, size_t size,
                                        unsigned maxEdge,
                                        std::wstring* variantError = nullptr);
 bool Supported(const std::wstring& path);
-std::wstring ExplorerSelection(HWND window);
-bool ExplorerCanPreview(HWND window);

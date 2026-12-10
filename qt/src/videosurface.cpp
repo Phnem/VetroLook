@@ -350,7 +350,7 @@ void VideoSurface::poll()
     hardwareDecoding_ = state.d3d11Decode;
     if (state.loaded) {
         startupTimer_.stop();
-        if (!loaded_ && state.seekable && state.duration > 20 && QFileInfo::exists(source_)) {
+        if (rememberPosition_ && !loaded_ && state.seekable && state.duration > 20 && QFileInfo::exists(source_)) {
             const auto resume = QSettings().value(resumeKey(), 0).toDouble();
             if (resume > 5 && resume < state.duration - 5)
                 player_->seek(resume);
@@ -583,6 +583,8 @@ QString VideoSurface::resumeKey() const
 
 void VideoSurface::saveResume() const
 {
+    if (!rememberPosition_)
+        return;
     if (!loaded_ || !seekable_ || duration_ <= 20 || !QFileInfo::exists(source_))
         return;
     QSettings settings;

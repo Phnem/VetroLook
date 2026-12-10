@@ -21,6 +21,7 @@
 
 #ifdef VETRO_SHELL_WITH_ENGINE
 #include "enginebackend.h"
+#include "quicklook.h"
 #include "frameview.h"
 #include "videosurface.h"
 #include <QFile>
@@ -550,6 +551,14 @@ int main(int argc, char *argv[])
 #endif
     parser.addPositionalArgument(QStringLiteral("path"), QStringLiteral("A photo, video, folder, or HTTP video address to open."));
 #ifdef VETRO_SHELL_WITH_ENGINE
+    const QCommandLineOption quickLook({QStringLiteral("quicklook"), QStringLiteral("preview")},
+                                       QStringLiteral("Open a temporary media preview."), QStringLiteral("file"));
+    parser.addOption(quickLook);
+#ifdef Q_OS_WIN
+    const QCommandLineOption quickLookListen(QStringLiteral("quicklook-listen"),
+                                             QStringLiteral("Enable Space preview in Windows Explorer."));
+    parser.addOption(quickLookListen);
+#endif
     const QCommandLineOption folder(QStringLiteral("folder"), QStringLiteral("Open a local photo folder."),
                                     QStringLiteral("path"));
     const QCommandLineOption engineSmoke(QStringLiteral("engine-smoke"),
@@ -577,6 +586,20 @@ int main(int argc, char *argv[])
     parser.process(app);
 
 #ifdef VETRO_SHELL_WITH_ENGINE
+#ifdef Q_OS_WIN
+    if (parser.isSet(quickLookListen))
+        return vetro::runExplorerQuickLook();
+#endif
+    if (parser.isSet(quickLook)) {
+        vetro::QuickLook preview(false);
+        if (!preview.showFile(parser.value(quickLook), QGuiApplication::primaryScreen()))
+            return 1;
+        if (parser.isSet(capture))
+            QTimer::singleShot(2400, preview.window(), [&] {
+                app.exit(preview.window()->grabWindow().save(parser.value(capture)) ? 0 : 1);
+            });
+        return app.exec();
+    }
     if (parser.isSet(formatSmoke))
         return checkFormats(parser.positionalArguments(), parser.isSet(fullSize));
 #endif

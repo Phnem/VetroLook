@@ -17,7 +17,7 @@ struct MediaPicture {
 const QStringList &imageSuffixes();
 const QStringList &archiveSuffixes();
 struct ArchivePicture { QString name; qint64 size = 0; };
-QList<ArchivePicture> archivePictures(const QString &archive);
+QList<ArchivePicture> archivePictures(const QString &archive, const DecodeCancelled &cancel = {});
 MediaPicture readArchivePicture(const QString &archive, const QString &member, qint64 size,
                                 unsigned edge, const DecodeCancelled &cancel);
 QString bundledMediaTool(const QString &name);

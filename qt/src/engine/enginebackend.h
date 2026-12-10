@@ -19,7 +19,9 @@ class EngineBackend : public MediaBackend {
 public:
     // A folder opens as the library root. A file opens its folder, and
     // initialId() names the file so the caller can show it at once.
-    explicit EngineBackend(const std::filesystem::path &folderOrFile);
+    enum class Scope { Library, Preview };
+    explicit EngineBackend(const std::filesystem::path &folderOrFile, Scope scope = Scope::Library);
+    static bool canPreview(const std::filesystem::path &file);
     ~EngineBackend() override;
 
     QString initialId() const { return initialId_; }

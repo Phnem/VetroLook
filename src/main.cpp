@@ -3,6 +3,7 @@
 // out once per frame into a hot list that both painting and hit testing read.
 #include "ui.h"
 #include "actions.h"
+#include "explorer.h"
 #include "index.h"
 #include "dnd.h"
 #include "browser.h"

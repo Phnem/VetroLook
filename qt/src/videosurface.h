@@ -27,6 +27,7 @@ class VideoSurface : public QQuickRhiItem {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(QString source READ source WRITE setSource NOTIFY sourceChanged)
+    Q_PROPERTY(bool rememberPosition MEMBER rememberPosition_)
     Q_PROPERTY(QString errorText READ errorText NOTIFY playbackChanged)
     Q_PROPERTY(double position READ position NOTIFY playbackChanged)
     Q_PROPERTY(double duration READ duration NOTIFY playbackChanged)
@@ -105,6 +106,7 @@ private:
     std::shared_ptr<VideoEvents> events_;
     std::shared_ptr<VideoPreview> player_;
     QString source_, error_, subtitle_;
+    bool rememberPosition_ = true;
     QTimer timer_;
     QTimer startupTimer_;
     QSize output_;

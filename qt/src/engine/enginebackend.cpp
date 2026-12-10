@@ -123,13 +123,17 @@ bool catalogVideo(const std::filesystem::path &path)
     return length && RouteForBytes(header, length).IsVideo();
 }
 
+bool catalogImage(const std::filesystem::path &path)
+{
+    return imageSuffixes().contains(toQString(path.extension().native()).mid(1).toLower());
+}
+
 std::vector<std::filesystem::path> listAssets(const std::filesystem::path &folder, std::error_code &error)
 {
     std::vector<std::filesystem::path> paths;
     for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
         std::error_code entryError;
-        if (it->is_regular_file(entryError) && (imageSuffixes().contains(toQString(it->path().extension().native()).mid(1).toLower())
-                                             || catalogVideo(it->path())))
+        if (it->is_regular_file(entryError) && (catalogImage(it->path()) || catalogVideo(it->path())))
             paths.push_back(it->path());
     }
     std::sort(paths.begin(), paths.end());
@@ -382,10 +386,17 @@ namespace {
 constexpr int Reach = 2;
 }
 
-EngineBackend::EngineBackend(const std::filesystem::path &folderOrFile)
+bool EngineBackend::canPreview(const std::filesystem::path &file)
+{
+    std::error_code error;
+    return !file.empty() && std::filesystem::is_regular_file(file, error) &&
+           (catalogImage(file) || archiveSuffixes().contains(toQString(file.extension().native()).mid(1).toLower())
+            || catalogVideo(file));
+}
+
+EngineBackend::EngineBackend(const std::filesystem::path &folderOrFile, Scope scope)
     : catalog_(std::make_unique<Catalog>()), paths_(std::make_shared<PathIndex>()),
-      frames_(std::make_unique<Frames>()), pending_(std::make_shared<Pending>()),
-      smart_(std::make_unique<SmartClassifier>())
+      frames_(std::make_unique<Frames>()), pending_(std::make_shared<Pending>())
 {
     std::error_code error;
     auto target = std::filesystem::absolute(folderOrFile, error).lexically_normal();
@@ -403,16 +414,50 @@ EngineBackend::EngineBackend(const std::filesystem::path &folderOrFile)
     prefetch_.setThreadPriority(QThread::LowPriority);
     frames_->capacity = frameBudget();
 
-    if (!file.empty() && archiveSuffixes().contains(toQString(file.extension().native()).mid(1).toLower())) {
-        root_ = folderOf(file);
+    const bool archiveFile = !file.empty() &&
+        archiveSuffixes().contains(toQString(file.extension().native()).mid(1).toLower());
+    const auto readArchive = [file](const DecodeCancelled &cancel = {}) {
         const auto archive = entryFor(file);
         std::vector<ScanEntry> entries;
-        for (const auto &picture : archivePictures(toQString(file.native()))) {
+        for (const auto &picture : archivePictures(toQString(file.native()), cancel)) {
             auto entry = archive;
             entry.member = picture.name;
             entry.memberSize = picture.size;
             entries.push_back(std::move(entry));
         }
+        return entries;
+    };
+
+    if (scope == Scope::Preview) {
+        if (file.empty() || (!archiveFile && !catalogImage(file) && !catalogVideo(file)))
+            throw std::runtime_error("The selected file is not supported.");
+        if (archiveFile) {
+            scanning_ = true;
+            scanner_ = std::thread([this, readArchive] {
+                auto entries = readArchive([this] { return pending_->stop.load(); });
+                QMetaObject::invokeMethod(this, [this, entries = std::move(entries)]() mutable {
+                    if (!entries.empty()) {
+                        initialId_ = entryId(entries.front());
+                        emit assetsAboutToChange();
+                        appendAssets(std::move(entries));
+                        emit assetsChanged();
+                    }
+                    scanning_ = false;
+                    emit scanningChanged();
+                }, Qt::QueuedConnection);
+            });
+        } else {
+            initialId_ = idForPath(file);
+            appendAssets({entryFor(file)});
+            pending_->finished = true;
+        }
+        return;
+    }
+
+    smart_ = std::make_unique<SmartClassifier>();
+    if (archiveFile) {
+        root_ = folderOf(file);
+        auto entries = readArchive();
         if (entries.empty())
             throw std::runtime_error("The archive does not contain any readable images.");
         initialId_ = entryId(entries.front());
@@ -585,7 +630,7 @@ void EngineBackend::appendAssets(std::vector<ScanEntry> entries)
         c.entries.push_back(entry);
         if (!asset.thumbnail.isEmpty())
             paths_->insert(id, entry);
-        const bool classify = photo && !archived && PreviewExtension(entry.path);
+        const bool classify = smart_ && photo && !archived && PreviewExtension(entry.path);
         const SmartClass known = classify ? smart_->cached(entry.path, entry.size, entry.modified) : SmartClass::Unknown;
         classes_.push_back(qint8(known));
         if (classify && known == SmartClass::Unknown)
@@ -616,12 +661,12 @@ SmartClass EngineBackend::smartClass(int index) const
 
 bool EngineBackend::smartAvailable() const
 {
-    return smart_->available();
+    return smart_ && smart_->available();
 }
 
 QString EngineBackend::smartStatus() const
 {
-    return smart_->status();
+    return smart_ ? smart_->status() : QString{};
 }
 
 void EngineBackend::requestFrame(quint64 request, const QString &id)

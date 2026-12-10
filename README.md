@@ -36,6 +36,18 @@ Both packages and their SHA-256 checksums are on the [3.0.7 Beta release page](h
 <img src="docs/assets/screenshots/3.0.4-editor-palette.png" width="900" alt="The Tokyo Glass stroke color palette opened inside the photo editor">
 </div>
 
+## Quick Look
+
+On Windows, choose **Start Explorer Quick Look** in Vetro Look's sidebar settings.
+Select a photo, video, or image archive in File Explorer and press **Space**.
+The arrow keys move through Explorer's file list while the preview follows the
+selection. Press **Space** or **Esc** to dismiss it. Use the Vetro Look tray menu
+to start Quick Look with Windows or quit the listener.
+
+On both platforms, file managers can open a temporary preview by calling the
+Vetro Look executable with `--quicklook "<file>"`. The legacy `--preview` alias
+also works. Press **Enter** or select **Open in Vetro Look** to open the full viewer.
+
 ## Supported media
 
 | Kind | Formats |
@@ -76,7 +88,7 @@ These figures come from Windows 11 on one PC with 12 logical CPU threads. The co
 ## Beta scope
 
 - Native HDR display output and AI subtitle generation remain pending.
-- Windows installers, Explorer Space preview, file associations, and advanced photo tools such as the histogram and GPS panel are still pending.
+- Windows installers, file associations, and advanced photo tools such as the histogram and GPS panel are still pending.
 - The Linux archive was built and tested on Ubuntu 24.04 in WSL2. Wider distribution and native hardware coverage are part of the path to the stable Linux release.
 
 ## Build from source
